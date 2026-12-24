@@ -57,7 +57,10 @@
     "format:fix": "prettier --config ./.prettierrc.json --write '{,!(node_modules)/**/}*.js'",
     "unit-test": "wait-on http://localhost:3000 && mocha --timeout 75000 --recursive \"./tests/*.js\" ",
     "local-serverless": "serverless offline --httpPort=4000",
-    "test": "wait-on \"start npm run local-serverless\" \"npm run unit-test\""
+    "test": "wait-on \"start npm run local-serverless\" \"npm run unit-test\"",
+    "test:new-system": "node --test test/*.test.js",
+    "compare": "node compare/run.js",
+    "fake-new-api": "node compare/fake-new-api.js"
   },
   "lint-staged": {
     "*.{js}": [

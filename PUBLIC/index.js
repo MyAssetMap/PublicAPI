@@ -6,9 +6,6 @@
 const serverless = require("serverless-http");
 const express = require("express");
 const bodyParser = require("body-parser");
-const { parse } = require("json2csv");
-
-const XLSX = require("xlsx");
 
 // ==============================
 // = DATABASE ENDPOINT SETTINGS =
@@ -16,13 +13,37 @@ const XLSX = require("xlsx");
 const app = express();
 const config = require("./tools/config");
 const util = require("./tools/util");
-const xlsxUtil = require("./tools/xlsx");
+const backend = require("./newSystem/config");
 
-const Q = require("./queries/");
+// ===============
+// = DATA SOURCE =
+// ===============
+// PUBLIC_API_BACKEND picks where layer GeoJSON comes from:
+//   "old" (default): the legacy database and tile server (tools/tiles).
+//   "new": the new MyAssetMap API, reshaped to the legacy layout (newSystem).
+// The new path never loads the legacy database, S3 or Stripe modules.
+let dataSource = null;
 
-const tiles = require("./tools/tiles");
-const s3 = require("./tools/s3");
-const s3util = require("./tools/s3util");
+if (!backend.isNewBackend()) {
+	// Old backend: load the legacy modules at start-up, as this file always
+	// has, so the old path runs exactly as before.
+	require("json2csv");
+	require("xlsx");
+	require("./tools/xlsx");
+	require("./queries/");
+	dataSource = require("./tools/tiles");
+	require("./tools/s3");
+	require("./tools/s3util");
+}
+
+function getDataSource() {
+	if (dataSource === null) {
+		dataSource = backend.isNewBackend()
+			? require("./newSystem")
+			: require("./tools/tiles");
+	}
+	return dataSource;
+}
 
 // ============
 // = SETTINGS =
@@ -102,15 +123,14 @@ function checkAPIKey(req, res, scope) {
 	} else if (req.query.apiKey != null) {
 		APIKey = req.query.apiKey;
 	}
-	console.log("API Key: " + APIKey);
-
-	if (typeof config.apiKeys[APIKey] === "undefined") {
+	// Never log the key itself.
+	if (APIKey == null || !Object.prototype.hasOwnProperty.call(config.apiKeys, APIKey)) {
 		auth = false;
 	} else {
 		auth = true;
 
 		req.token = config.apiKeys[APIKey];
-		console.log("API Authentication: ", config.apiKeys[APIKey]);
+		console.log("API Authentication: " + req.token.name);
 
 		//Check Scope of Call for Permission
 		if (typeof scope !== "undefined") {
@@ -192,7 +212,7 @@ app.post("/layer/geojson/get", function (req, res) {
 
 	if (layerID != null && featureID == null) {
 		//console.log(geoJSON);
-		tiles.getJSONByLayerID(layerID, function (error, result) {
+		getDataSource().getJSONByLayerID(layerID, function (error, result) {
 			if (error) return APIReturn(res, false, result);
 
 			return APIReturn(
@@ -204,7 +224,7 @@ app.post("/layer/geojson/get", function (req, res) {
 		});
 	} else if (layerID != null && featureID != null) {
 		//console.log(geoJSON);
-		tiles.getJSONByFeatureID(layerID, featureID, function (error, result) {
+		getDataSource().getJSONByFeatureID(layerID, featureID, function (error, result) {
 			if (error) return APIReturn(res, false, result);
 
 			return APIReturn(
@@ -221,6 +241,11 @@ app.post("/layer/geojson/get", function (req, res) {
 app.get("/layer/mvt/get/:mapID/:layerID/:z/:x/:y", function (req, res) {
 	if (!checkAPIKey(req, res, "mvt.read")) return;
 
+	// Vector tiles come from the legacy tile server only. The new backend
+	// serves GeoJSON; no key has called this route in the last 90 days.
+	if (backend.isNewBackend())
+		return APIReturn(res, false, "Vector tiles are not available.");
+
 	var mapID = req.params.mapID;
 	var type = req.params.type;
 	var layerID = util.extractLayerInt(req.params.layerID);
@@ -236,7 +261,7 @@ app.get("/layer/mvt/get/:mapID/:layerID/:z/:x/:y", function (req, res) {
 
 	if (layerID != null) {
 		//console.log(geoJSON);
-		tiles.getMVTByLayerID(
+		require("./tools/tiles").getMVTByLayerID(
 			layerID,
 			[req.params.z, req.params.x, req.params.y],
 			function (error, result) {

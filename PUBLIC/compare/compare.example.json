@@ -1,0 +1,30 @@
+{
+  "note": "Copy to compare/compare.local.json (untracked). No secrets here: keys are named by environment variable. Use absolute paths.",
+  "layers": [101, 102],
+  "mapID": 1,
+  "outDir": "compare/out",
+  "keepReplies": true,
+  "matchKeys": ["id", "mamid"],
+  "redact": "homeowner|email|phone|owner_name|^name$",
+  "tolerance": 1e-9,
+  "old": {
+    "mode": "handler",
+    "bundle": "/abs/path/to/offline-bundle",
+    "keyEnv": "COMPARE_PUBLIC_KEY",
+    "env": { "PUBLIC_API_BACKEND": "old", "OLD_SNAPSHOT_DIR": "/abs/path/to/old-replies" }
+  },
+  "new": {
+    "mode": "handler",
+    "bundle": "/abs/path/to/offline-bundle",
+    "keyEnv": "COMPARE_PUBLIC_KEY",
+    "env": {
+      "PUBLIC_API_BACKEND": "new",
+      "NEW_API_BASE_URL": "http://127.0.0.1:8787",
+      "NEW_API_ALLOW_HTTP": "true",
+      "NEW_API_ORG_ID": "1",
+      "NEW_API_KEY": { "fromEnv": "FAKE_API_KEY" },
+      "NEW_API_LAYER_MAP_FILE": "/abs/path/to/layer-map.json",
+      "NEW_API_FEATURE_ID_MAP_FILE": ""
+    }
+  }
+}

@@ -1,0 +1,206 @@
+"use strict";
+
+// The new-system source end to end against the fake new API: the paging
+// walk, the key header, error handling and the reshaped reply.
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const { createFakeServer, listen } = require("../compare/fake-new-api");
+const { fetchAllFeatures, NewApiError } = require("../newSystem/client");
+const NewSystemSource = require("../newSystem");
+
+const KEY = "fake-key-for-tests";
+const ORG = 12;
+const NEW_LAYER = 9001;
+const OLD_LAYER = 101;
+
+function feature(id, attributes) {
+	return {
+		feature_id: id,
+		etag: '"v1-' + id + '"',
+		layer_id: NEW_LAYER,
+		name: null,
+		geometry: { type: "Point", coordinates: [-100.12345678912, 40.567891234] },
+		attributes: Object.assign({ mam_latitude: 40.56, mam_longitude: -100.12 }, attributes),
+		valid_from: "2026-12-01T00:00:00Z",
+		recorded_at: "2026-12-01T00:00:00Z",
+		size_bytes: 100,
+		created_at: "2026-12-01T00:00:00Z",
+		updated_at: "2026-12-01T00:00:00Z",
+	};
+}
+
+const ROWS = [1, 2, 3, 4, 5].map((n) =>
+	feature(1000000000000 + n, { lot: String(n), price: 1000 * n })
+);
+
+async function withServer(options, fn) {
+	const server = createFakeServer(
+		Object.assign({ apiKey: KEY, orgId: ORG, layers: new Map([[NEW_LAYER, ROWS]]) }, options)
+	);
+	const url = await listen(server, 0);
+	try {
+		await fn(url, server);
+	} finally {
+		await new Promise((r) => server.close(r));
+	}
+}
+
+function call(method, ...args) {
+	return new Promise((resolve) => {
+		NewSystemSource[method](...args, (error, result) => resolve({ error, result }));
+	});
+}
+
+function setEnv(url, extra) {
+	const values = Object.assign(
+		{
+			PUBLIC_API_BACKEND: "new",
+			NEW_API_BASE_URL: url,
+			NEW_API_ALLOW_HTTP: "true",
+			NEW_API_ORG_ID: String(ORG),
+			NEW_API_KEY: KEY,
+			NEW_API_LAYER_MAP: JSON.stringify({
+				[OLD_LAYER]: { layerId: NEW_LAYER, keys: ["lot", "price", "note"] },
+			}),
+			NEW_API_PAGE_SIZE: "",
+			NEW_API_FEATURE_ID_MAP: "",
+		},
+		extra
+	);
+	for (const k of Object.keys(values)) process.env[k] = values[k];
+	NewSystemSource.resetConfig();
+}
+
+test("walks every page by feature_id with a greaterThan cursor and stops at a short page", async () => {
+	await withServer({}, async (url, server) => {
+		const rows = await fetchAllFeatures({
+			baseUrl: url,
+			orgId: ORG,
+			layerId: NEW_LAYER,
+			apiKey: KEY,
+			pageSize: 2,
+			timeoutMs: 5000,
+		});
+		assert.deepEqual(
+			rows.map((r) => r.feature_id),
+			ROWS.map((r) => r.feature_id)
+		);
+		assert.deepEqual(server.stats.bodies, [
+			{ sort: { key: "feature_id", direction: "asc" }, limit: 2 },
+			{
+				sort: { key: "feature_id", direction: "asc" },
+				limit: 2,
+				filters: [{ key: "feature_id", operator: "greaterThan", value: "1000000000002" }],
+			},
+			{
+				sort: { key: "feature_id", direction: "asc" },
+				limit: 2,
+				filters: [{ key: "feature_id", operator: "greaterThan", value: "1000000000004" }],
+			},
+		]);
+	});
+});
+
+test("an exact multiple of the page size costs one more (empty) page", async () => {
+	await withServer({}, async (url, server) => {
+		const rows = await fetchAllFeatures({
+			baseUrl: url, orgId: ORG, layerId: NEW_LAYER, apiKey: KEY, pageSize: 5, timeoutMs: 5000,
+		});
+		assert.equal(rows.length, 5);
+		assert.equal(server.stats.bodies.length, 2);
+	});
+});
+
+test("a wrong key is a 401 error carrying the code, not the body", async () => {
+	await withServer({}, async (url) => {
+		await assert.rejects(
+			fetchAllFeatures({
+				baseUrl: url, orgId: ORG, layerId: NEW_LAYER, apiKey: "wrong", pageSize: 2, timeoutMs: 5000,
+			}),
+			(e) => e instanceof NewApiError && e.status === 401 && e.code === "unauthorized"
+		);
+	});
+});
+
+test("retries once on 503 search_busy", async () => {
+	await withServer({ busyOnce: true }, async (url, server) => {
+		const rows = await fetchAllFeatures({
+			baseUrl: url, orgId: ORG, layerId: NEW_LAYER, apiKey: KEY, pageSize: 1000, timeoutMs: 5000,
+		});
+		assert.equal(rows.length, 5);
+		assert.equal(server.stats.requests, 2);
+	});
+});
+
+test("getJSONByLayerID returns the legacy layout", async () => {
+	await withServer({}, async (url) => {
+		setEnv(url);
+		const { error, result } = await call("getJSONByLayerID", OLD_LAYER);
+		assert.equal(error, false);
+		assert.equal(result.type, "FeatureCollection");
+		assert.equal(result.features.length, 5);
+		assert.deepEqual(result.features[0], {
+			type: "Feature",
+			geometry: { type: "Point", coordinates: [-100.123456789, 40.567891234] },
+			properties: { lot: "1", price: "1000", note: null, mamid: 1000000000001 },
+		});
+	});
+});
+
+test("getJSONByLayerID refuses a layer outside the map without calling the API", async () => {
+	await withServer({}, async (url, server) => {
+		setEnv(url);
+		const { error, result } = await call("getJSONByLayerID", 999);
+		assert.equal(error, true);
+		assert.equal(result, "Layer not found.");
+		assert.equal(server.stats.requests, 0);
+	});
+});
+
+test("an API failure becomes a generic message with no key or URL in it", async () => {
+	await withServer({}, async (url) => {
+		setEnv(url, { NEW_API_KEY: "wrong-key-value" });
+		const { error, result } = await call("getJSONByLayerID", OLD_LAYER);
+		assert.equal(error, true);
+		assert.ok(!result.includes("wrong-key-value"));
+		assert.ok(!result.includes(url));
+	});
+});
+
+test("a configuration error is reported without the values", async () => {
+	setEnv("https://x.test", { NEW_API_ORG_ID: "abc" });
+	const { error, result } = await call("getJSONByLayerID", OLD_LAYER);
+	assert.equal(error, true);
+	assert.equal(result, "The layer service is not configured.");
+});
+
+test("getJSONByFeatureID maps the old mamid through the id map", async () => {
+	await withServer({}, async (url, server) => {
+		setEnv(url, {
+			NEW_API_FEATURE_ID_MAP: JSON.stringify({
+				[OLD_LAYER]: { "1000000000003": 31 },
+			}),
+		});
+		const { error, result } = await call("getJSONByFeatureID", OLD_LAYER, "31");
+		assert.equal(error, false);
+		assert.equal(result.features.length, 1);
+		assert.equal(result.features[0].properties.mamid, 31);
+		assert.equal(result.features[0].properties.lot, "3");
+		assert.deepEqual(server.stats.bodies[0].filters, [
+			{ key: "feature_id", operator: "equals", value: "1000000000003" },
+		]);
+
+		const missing = await call("getJSONByFeatureID", OLD_LAYER, 999);
+		assert.deepEqual(missing.result, { type: "FeatureCollection", features: [] });
+	});
+});
+
+test("getJSONByFeatureID passes the new feature_id through without an id map", async () => {
+	await withServer({}, async (url) => {
+		setEnv(url);
+		const { result } = await call("getJSONByFeatureID", OLD_LAYER, 1000000000005);
+		assert.equal(result.features[0].properties.mamid, 1000000000005);
+	});
+});

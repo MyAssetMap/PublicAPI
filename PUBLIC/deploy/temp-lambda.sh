@@ -11,8 +11,9 @@
 #
 # Settings come from an untracked file (default deploy/temp-lambda.env, see
 # deploy/temp-lambda.env.example). Secrets are read from files named there
-# and passed to AWS through a mode-600 temp file that is deleted at once;
-# nothing secret is printed or put on a command line.
+# and passed to AWS through a mode-600 temp file that is deleted when the
+# script exits, whether or not it succeeded. Nothing secret is printed or put
+# on a command line.
 #
 # What `create` makes (all names fixed below, all tagged temporary):
 #   1. IAM role  <FUNCTION_NAME>-role  (trust: lambda.amazonaws.com), with the
@@ -54,6 +55,10 @@ case "$FUNCTION_NAME" in
 	*) echo "FUNCTION_NAME must contain 'uat-test' so it can never name the live function." >&2; exit 2 ;;
 esac
 
+# Every temp file holding a secret goes in here (mode 700).
+secret_dir="$(mktemp -d)"
+trap 'rm -r "$secret_dir"' EXIT
+
 aws_() { aws --profile "${AWS_PROFILE:?}" --region "${AWS_REGION:?}" "$@"; }
 
 need_yes() {
@@ -75,8 +80,13 @@ check_account() {
 # Writes the function's environment as JSON to a mode-600 file and prints its path.
 write_env_json() {
 	local f
-	f="$(mktemp)"; chmod 600 "$f"
-	NEW_API_KEY_VALUE="$(cat "${NEW_API_KEY_FILE:?}")" node -e '
+	f="$secret_dir/env.json"
+	(umask 077; : > "$f")
+	local bypass=""
+	if [ -n "${NEW_API_VERCEL_BYPASS_SECRET_FILE:-}" ]; then
+		bypass="$(cat "$NEW_API_VERCEL_BYPASS_SECRET_FILE")" || return 1
+	fi
+	NEW_API_KEY_VALUE="$(cat "${NEW_API_KEY_FILE:?}")" VERCEL_BYPASS_VALUE="$bypass" node -e '
 		const env = {
 			PUBLIC_API_BACKEND: "new",
 			NEW_API_BASE_URL: process.env.NEW_API_BASE_URL,
@@ -87,11 +97,15 @@ write_env_json() {
 		if (process.env.WITH_ID_MAP === "true") {
 			env.NEW_API_FEATURE_ID_MAP_FILE = "newSystem-data/feature-id-map.json";
 		}
+		// UAT testing only: lets the calls through Vercel Deployment Protection.
+		if (process.env.NEW_API_VERCEL_BYPASS_SECRET_FILE) {
+			env.NEW_API_VERCEL_BYPASS_SECRET = process.env.VERCEL_BYPASS_VALUE.trim();
+		}
 		for (const [k, v] of Object.entries(env)) {
 			if (!v) { console.error(k + " is empty"); process.exit(1); }
 		}
 		require("fs").writeFileSync(process.argv[1], JSON.stringify({ Variables: env }));
-	' "$f"
+	' "$f" || return 1
 	echo "$f"
 }
 
@@ -110,6 +124,7 @@ Creates:
                     env:  PUBLIC_API_BACKEND=new, NEW_API_BASE_URL=${NEW_API_BASE_URL:-<UAT API>},
                           NEW_API_ORG_ID=<from settings>, NEW_API_KEY=<from NEW_API_KEY_FILE>,
                           NEW_API_LAYER_MAP_FILE=newSystem-data/layer-map.json
+                          $( [ -n "${NEW_API_VERCEL_BYPASS_SECRET_FILE:-}" ] && echo "NEW_API_VERCEL_BYPASS_SECRET=<from NEW_API_VERCEL_BYPASS_SECRET_FILE; UAT testing only>" )
                           $( [ "${WITH_ID_MAP:-false}" = true ] && echo "NEW_API_FEATURE_ID_MAP_FILE=newSystem-data/feature-id-map.json" )
                     tags: $TAGS
   No function URL, API Gateway, VPC, layer or trigger. Reached only by 'aws lambda invoke'.
@@ -166,11 +181,10 @@ create() {
 		--tags "$TAGS" >/dev/null 2>"$envf.err"; do
 		tries=$((tries + 1))
 		if [ $tries -ge 10 ] || ! grep -q "cannot be assumed" "$envf.err"; then
-			rm -f "$envf" "$envf.err"; echo "create-function failed" >&2; exit 1
+			echo "create-function failed" >&2; exit 1
 		fi
 		sleep 6
 	done
-	rm -f "$envf" "$envf.err"
 	aws_ lambda wait function-active-v2 --function-name "$FUNCTION_NAME"
 	echo "created function $FUNCTION_NAME"
 }
@@ -188,7 +202,6 @@ update_env() {
 	local envf; envf="$(write_env_json)"
 	aws_ lambda update-function-configuration --function-name "$FUNCTION_NAME" \
 		--environment "file://$envf" >/dev/null
-	rm -f "$envf"
 	aws_ lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
 	echo "updated environment"
 }
@@ -196,8 +209,7 @@ update_env() {
 invoke() {
 	check_account
 	local layer="${args[0]:?old layer id}" map="${args[1]:-2}"
-	local dir; dir="$(mktemp -d)"
-	chmod 700 "$dir"
+	local dir="$secret_dir"
 	TEST_KEY="$(cat "${TEST_KEY_FILE:?}")" LAYER="$layer" MAP="$map" node -e '
 		const body = JSON.stringify({ mapID: Number(process.env.MAP), layerID: Number(process.env.LAYER) });
 		const key = process.env.TEST_KEY;
@@ -219,7 +231,6 @@ invoke() {
 		console.log("status " + r.statusCode + ", success " + b.success + ", message: " + b.message +
 			", features " + f.length + (f[0] ? ", first feature keys " + Object.keys(f[0].properties).length : ""));
 	' "$dir/reply.json"
-	rm -r "$dir"
 }
 
 teardown() {

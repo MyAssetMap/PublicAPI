@@ -62,6 +62,7 @@ function searchOptions(config, layer) {
 		orgId: config.orgId,
 		layerId: layer.layerId,
 		apiKey: config.apiKey,
+		vercelBypassSecret: config.vercelBypassSecret,
 		pageSize: config.pageSize,
 		timeoutMs: config.timeoutMs,
 	};

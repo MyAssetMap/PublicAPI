@@ -18,6 +18,7 @@ is in the repo, and none is ever logged.
 | `NEW_API_BASE_URL` | new | The new API's origin, e.g. the UAT API. Must be `https` (`NEW_API_ALLOW_HTTP=true` allows `http`, for the local fake only). |
 | `NEW_API_ORG_ID` | new | The local organization id that owns the layers. |
 | `NEW_API_KEY` | new | The organization's API key (`mamk_…`), sent as `Authorization: Bearer`. |
+| `NEW_API_VERCEL_BYPASS_SECRET` or `NEW_API_VERCEL_BYPASS_SECRET_FILE` | no | **UAT testing only; must stay unset in production.** Vercel's Protection Bypass for Automation secret, sent as `x-vercel-protection-bypass` on every new-API request so UAT's Deployment Protection lets them through. Unset, the header is not sent. The inline value wins; a file path is relative to the bundle root. |
 | `NEW_API_LAYER_MAP` or `NEW_API_LAYER_MAP_FILE` | new | Old layer id → new layer id, optionally with the old reply's property keys in order (below). A file path is relative to the bundle root. |
 | `NEW_API_FEATURE_ID_MAP` or `NEW_API_FEATURE_ID_MAP_FILE` | no | Old-to-new feature id list from the move (below). |
 | `NEW_API_PAGE_SIZE` | no | Search page size, 1-1000 (default 1000). |
@@ -73,7 +74,8 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
 
 The new path loads none of the legacy database, S3, Cognito or Stripe
 modules. Errors reach the caller as fixed messages; the log gets the HTTP
-status and error code only, never a key, URL or reply body.
+status and error code only, never a key, URL or reply body. Redirects are
+not followed, so the key and the Vercel secret never reach another host.
 
 ## Tests
 

@@ -99,6 +99,29 @@ function readJSON(env, inlineName, fileName, baseDir) {
 	return null;
 }
 
+// An optional secret, given inline or as a file. Unset (or blank) in both is
+// null; a named file that is missing or empty is an error, not "unset".
+function optionalSecret(env, inlineName, fileName, baseDir) {
+	let name = inlineName;
+	let value = env[inlineName] == null ? "" : String(env[inlineName]).trim();
+	const file = env[fileName] == null ? "" : String(env[fileName]).trim();
+	if (value === "") {
+		if (file === "") return null;
+		name = fileName;
+		try {
+			value = fs.readFileSync(path.resolve(baseDir, file), "utf8").trim();
+		} catch (e) {
+			throw new ConfigError(fileName + " could not be read.");
+		}
+		if (value === "") throw new ConfigError(fileName + " is empty.");
+	}
+	// It is sent as a header, so refuse what a header cannot carry.
+	if (!/^[\x21-\x7e]+$/.test(value)) {
+		throw new ConfigError(name + " must be one line of printable characters without spaces.");
+	}
+	return value;
+}
+
 // Layer map: old layer id -> new layer id, optionally with the old reply's
 // property keys in order.
 //   { "101": 9001 }
@@ -203,6 +226,13 @@ function readNewConfig(env, baseDir) {
 		baseUrl: baseUrlText,
 		orgId: positiveInt(required(env, "NEW_API_ORG_ID"), "NEW_API_ORG_ID"),
 		apiKey: required(env, "NEW_API_KEY"),
+		// UAT testing only; must stay unset in production.
+		vercelBypassSecret: optionalSecret(
+			env,
+			"NEW_API_VERCEL_BYPASS_SECRET",
+			"NEW_API_VERCEL_BYPASS_SECRET_FILE",
+			baseDir
+		),
 		layerMap: parseLayerMap(
 			readJSON(env, "NEW_API_LAYER_MAP", "NEW_API_LAYER_MAP_FILE", baseDir)
 		),

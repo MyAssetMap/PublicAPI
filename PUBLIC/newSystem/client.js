@@ -25,7 +25,19 @@ class NewApiError extends Error {
 	}
 }
 
-function postJSON(url, body, apiKey, timeoutMs) {
+// The headers that carry secrets. The Vercel one lets UAT test calls through
+// Deployment Protection, and is sent only when its setting is present.
+function secretHeaders(options) {
+	const headers = { Authorization: "Bearer " + options.apiKey };
+	if (options.vercelBypassSecret) {
+		headers["x-vercel-protection-bypass"] = options.vercelBypassSecret;
+	}
+	return headers;
+}
+
+// Redirects are never followed (Node's http/https do not), so the secret
+// headers only ever reach the configured host. A 3xx is an API error.
+function postJSON(url, body, options) {
 	return new Promise((resolve, reject) => {
 		const target = new URL(url);
 		const transport = target.protocol === "http:" ? http : https;
@@ -34,14 +46,13 @@ function postJSON(url, body, apiKey, timeoutMs) {
 			target,
 			{
 				method: "POST",
-				headers: {
-					Authorization: "Bearer " + apiKey,
+				headers: Object.assign(secretHeaders(options), {
 					"Content-Type": "application/json",
 					Accept: "application/json",
 					"Content-Length": payload.length,
 					"User-Agent": USER_AGENT,
-				},
-				timeout: timeoutMs,
+				}),
+				timeout: options.timeoutMs,
 			},
 			(res) => {
 				const chunks = [];
@@ -82,13 +93,13 @@ async function searchPage(options, body) {
 		"/layers/" +
 		options.layerId +
 		"/features/search";
-	let response = await postJSON(url, body, options.apiKey, options.timeoutMs);
+	let response = await postJSON(url, body, options);
 	// 503 search_busy is retry-safe; the agreed walk should never see it,
 	// but one bounded retry costs nothing.
 	if (response.status === 503) {
 		const after = Math.min(Number(response.headers["retry-after"]) || 2, 5);
 		await sleep(after * 1000);
-		response = await postJSON(url, body, options.apiKey, options.timeoutMs);
+		response = await postJSON(url, body, options);
 	}
 	if (response.status !== 200 || !response.json || !Array.isArray(response.json.rows)) {
 		const code = response.json && typeof response.json.error === "string"
@@ -104,7 +115,8 @@ async function searchPage(options, body) {
 }
 
 // Reads every live feature of one layer. options: { baseUrl, orgId, layerId,
-// apiKey, pageSize, timeoutMs }. Returns the rows in feature_id order.
+// apiKey, vercelBypassSecret?, pageSize, timeoutMs }. Returns the rows in
+// feature_id order.
 async function fetchAllFeatures(options) {
 	const pageSize = options.pageSize || 1000;
 	const rows = [];

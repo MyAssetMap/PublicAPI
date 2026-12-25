@@ -68,6 +68,45 @@ test("each required variable is named when missing, and its value is never echoe
 	);
 });
 
+test("the Vercel bypass secret is optional and read from the variable or a file", () => {
+	assert.equal(readNewConfig(env()).vercelBypassSecret, null);
+	assert.equal(
+		readNewConfig(env({ NEW_API_VERCEL_BYPASS_SECRET: " " })).vercelBypassSecret,
+		null
+	);
+	assert.equal(
+		readNewConfig(env({ NEW_API_VERCEL_BYPASS_SECRET: "fake-bypass" })).vercelBypassSecret,
+		"fake-bypass"
+	);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "public-api-config-"));
+	try {
+		fs.writeFileSync(path.join(dir, "bypass"), "fake-from-file\n");
+		fs.writeFileSync(path.join(dir, "empty"), "\n");
+		const read = (extra) => readNewConfig(env(extra), dir).vercelBypassSecret;
+		assert.equal(read({ NEW_API_VERCEL_BYPASS_SECRET_FILE: "bypass" }), "fake-from-file");
+		assert.throws(
+			() => read({ NEW_API_VERCEL_BYPASS_SECRET_FILE: "empty" }),
+			/NEW_API_VERCEL_BYPASS_SECRET_FILE is empty/
+		);
+		assert.throws(
+			() => read({ NEW_API_VERCEL_BYPASS_SECRET_FILE: "missing" }),
+			/NEW_API_VERCEL_BYPASS_SECRET_FILE could not be read/
+		);
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
+});
+
+test("a Vercel bypass secret a header cannot carry is refused without echoing it", () => {
+	assert.throws(
+		() => readNewConfig(env({ NEW_API_VERCEL_BYPASS_SECRET: "fake\nbypass" })),
+		(e) =>
+			e instanceof ConfigError &&
+			e.message.includes("NEW_API_VERCEL_BYPASS_SECRET") &&
+			!e.message.includes("bypass")
+	);
+});
+
 test("insists on https unless http is allowed for a local fake", () => {
 	assert.throws(
 		() => readNewConfig(env({ NEW_API_BASE_URL: "http://127.0.0.1:1" })),

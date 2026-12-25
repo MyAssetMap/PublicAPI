@@ -30,6 +30,13 @@ node compare/run.js --config compare/compare.local.json   # all layers
 deploy/temp-lambda.sh teardown --yes
 ```
 
+UAT sits behind Vercel's Deployment Protection, which refuses the Lambda's
+calls before they reach the API. To let them through, save the project's
+Protection Bypass for Automation secret in a mode-600 file outside the repo
+and name that file in `NEW_API_VERCEL_BYPASS_SECRET_FILE`. The script passes
+its value as `NEW_API_VERCEL_BYPASS_SECRET`, the same way as the API key.
+**This is for UAT testing only and must stay unset in production.**
+
 `create` makes exactly:
 
 | Resource | Name | Notes |
@@ -59,3 +66,5 @@ The caller needs: `sts:GetCallerIdentity`; `iam:CreateRole`,
   layer from another region.
 - Set the `NEW_API_*` variables, then `PUBLIC_API_BACKEND=new`. Rolling back
   is setting it to `old`.
+- Leave `NEW_API_VERCEL_BYPASS_SECRET` and `NEW_API_VERCEL_BYPASS_SECRET_FILE`
+  unset. They are for UAT testing only.

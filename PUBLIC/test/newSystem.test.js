@@ -5,6 +5,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const http = require("http");
+const util = require("util");
 
 const { createFakeServer, listen } = require("../compare/fake-new-api");
 const { fetchAllFeatures, NewApiError } = require("../newSystem/client");
@@ -66,6 +68,8 @@ function setEnv(url, extra) {
 			}),
 			NEW_API_PAGE_SIZE: "",
 			NEW_API_FEATURE_ID_MAP: "",
+			NEW_API_VERCEL_BYPASS_SECRET: "",
+			NEW_API_VERCEL_BYPASS_SECRET_FILE: "",
 		},
 		extra
 	);
@@ -203,4 +207,123 @@ test("getJSONByFeatureID passes the new feature_id through without an id map", a
 		const { result } = await call("getJSONByFeatureID", OLD_LAYER, 1000000000005);
 		assert.equal(result.features[0].properties.mamid, 1000000000005);
 	});
+});
+
+const BYPASS_HEADER = "x-vercel-protection-bypass";
+const BYPASS = "fake-bypass-for-tests";
+
+function recordHeaders(server) {
+	const seen = [];
+	server.on("request", (req) => seen.push(req.headers));
+	return seen;
+}
+
+// Runs fn and returns everything it wrote to the console.
+async function captureConsole(t, fn) {
+	const lines = [];
+	for (const method of ["log", "info", "warn", "error", "debug"]) {
+		t.mock.method(console, method, (...args) => lines.push(util.format(...args)));
+	}
+	await fn();
+	return lines.join("\n");
+}
+
+test("the Vercel bypass header goes on every request, retries and pages included", async (t) => {
+	await withServer({ busyOnce: true }, async (url, server) => {
+		const seen = recordHeaders(server);
+		setEnv(url, { NEW_API_VERCEL_BYPASS_SECRET: BYPASS, NEW_API_PAGE_SIZE: "2" });
+		const logged = await captureConsole(t, async () => {
+			assert.equal((await call("getJSONByLayerID", OLD_LAYER)).error, false);
+			assert.equal((await call("getJSONByFeatureID", OLD_LAYER, 1000000000005)).error, false);
+		});
+		// Three pages, one 503 retry, one single-feature read.
+		assert.deepEqual(seen.map((h) => h[BYPASS_HEADER]), Array(5).fill(BYPASS));
+		assert.ok(seen.every((h) => h.authorization === "Bearer " + KEY));
+		assert.ok(!logged.includes(BYPASS));
+	});
+});
+
+test("without the setting no Vercel bypass header is sent", async () => {
+	await withServer({}, async (url, server) => {
+		const seen = recordHeaders(server);
+		setEnv(url);
+		assert.equal((await call("getJSONByLayerID", OLD_LAYER)).error, false);
+		assert.equal(seen.length, 1);
+		assert.ok(!(BYPASS_HEADER in seen[0]));
+	});
+});
+
+test("a redirect to another host is an error and is never followed", async (t) => {
+	await withServer({}, async (otherUrl, other) => {
+		const redirector = http.createServer((req, res) => {
+			res.writeHead(307, { Location: otherUrl + req.url });
+			res.end();
+		});
+		const url = await listen(redirector, 0);
+		try {
+			setEnv(url, { NEW_API_VERCEL_BYPASS_SECRET: BYPASS });
+			let reply;
+			const logged = await captureConsole(t, async () => {
+				reply = await call("getJSONByLayerID", OLD_LAYER);
+			});
+			assert.equal(reply.error, true);
+			assert.ok(logged.includes("307"));
+			assert.equal(other.stats.requests, 0);
+		} finally {
+			await new Promise((r) => redirector.close(r));
+		}
+	});
+});
+
+test("the Vercel bypass secret is in no thrown or logged error", async (t) => {
+	const closed = createFakeServer({ apiKey: KEY });
+	const closedUrl = await listen(closed, 0);
+	await new Promise((r) => closed.close(r));
+
+	// Accepts the request and never answers, so the client times out.
+	const silent = http.createServer(() => {});
+	const silentUrl = await listen(silent, 0);
+
+	const check = async (url, apiKey, status) => {
+		let thrown;
+		await assert.rejects(
+			fetchAllFeatures({
+				baseUrl: url,
+				orgId: ORG,
+				layerId: NEW_LAYER,
+				apiKey: apiKey,
+				vercelBypassSecret: BYPASS,
+				timeoutMs: 200,
+			}),
+			(e) => {
+				thrown = e;
+				return e instanceof NewApiError && e.status === status;
+			}
+		);
+		assert.ok(!util.inspect(thrown, { depth: null, showHidden: true }).includes(BYPASS));
+
+		setEnv(url, {
+			NEW_API_KEY: apiKey,
+			NEW_API_VERCEL_BYPASS_SECRET: BYPASS,
+			NEW_API_TIMEOUT_MS: "200",
+		});
+		let reply;
+		const logged = await captureConsole(t, async () => {
+			reply = await call("getJSONByLayerID", OLD_LAYER);
+		});
+		assert.equal(reply.error, true);
+		assert.ok(!reply.result.includes(BYPASS));
+		assert.notEqual(logged, "");
+		assert.ok(!logged.includes(BYPASS));
+	};
+
+	try {
+		await withServer({}, (url) => check(url, "wrong", 401));
+		await check(closedUrl, KEY, 0);
+		await check(silentUrl, KEY, 0);
+	} finally {
+		process.env.NEW_API_TIMEOUT_MS = "";
+		silent.closeAllConnections();
+		await new Promise((r) => silent.close(r));
+	}
 });

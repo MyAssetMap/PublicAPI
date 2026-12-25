@@ -6,7 +6,7 @@
 
 const { readNewConfig, ConfigError } = require("./config");
 const { fetchAllFeatures, fetchFeature, NewApiError } = require("./client");
-const { toLegacyFeatureCollection } = require("./reshape");
+const { toLegacyFeatureCollection, legacyMamid } = require("./reshape");
 
 let cachedConfig = null;
 
@@ -86,6 +86,20 @@ function reshape(config, layer, rows) {
 	return result.collection;
 }
 
+// Finds the feature listed under `mamid`, by the rules reshape.js lists it by:
+// the id map, then a `mamid` attribute, then the new feature_id. Only the
+// first and last can be asked for directly, so a feature known by its
+// attribute is found by reading the layer. Returns [] or [row].
+async function findByMamid(options, idMap, mamid) {
+	if (idMap && idMap.toFeatureId.has(mamid)) {
+		return fetchFeature(options, idMap.toFeatureId.get(mamid));
+	}
+	const isMatch = (row) => legacyMamid(row, idMap) === mamid;
+	const direct = (await fetchFeature(options, mamid)).filter(isMatch);
+	if (direct.length > 0) return direct;
+	return (await fetchAllFeatures(options)).filter(isMatch).slice(0, 1);
+}
+
 module.exports = class NewSystemSource {
 	static getJSONByLayerID(layerID, callback) {
 		let config;
@@ -102,9 +116,7 @@ module.exports = class NewSystemSource {
 			.catch((e) => fail(callback, e));
 	}
 
-	// featureID is the legacy `mamid`. With the id map it is translated to
-	// the new feature_id; without it, the caller is expected to send the
-	// new feature_id (which is what this path returns as `mamid`).
+	// featureID is the `mamid` the layer listing returned for the feature.
 	static getJSONByFeatureID(layerID, featureID, callback) {
 		let config;
 		try {
@@ -119,15 +131,8 @@ module.exports = class NewSystemSource {
 		if (!Number.isSafeInteger(requested)) {
 			return callback(true, "Feature ID (`featureID`) is invalid.");
 		}
-		let featureId = requested;
-		if (layer.idMap) {
-			if (!layer.idMap.toFeatureId.has(requested)) {
-				return callback(false, { type: "FeatureCollection", features: [] });
-			}
-			featureId = layer.idMap.toFeatureId.get(requested);
-		}
 
-		fetchFeature(searchOptions(config, layer), featureId)
+		findByMamid(searchOptions(config, layer), layer.idMap, requested)
 			.then((rows) => callback(false, reshape(config, layer, rows)))
 			.catch((e) => fail(callback, e));
 	}

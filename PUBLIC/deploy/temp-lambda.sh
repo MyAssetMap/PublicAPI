@@ -221,9 +221,21 @@ invoke() {
 			pathParameters: { proxy: "layer/geojson/get" }, body: body, isBase64Encoded: false,
 		}), { mode: 0o600 });
 	' "$dir/event.json"
-	aws_ lambda invoke --function-name "$FUNCTION_NAME" \
+	local fn_error
+	fn_error="$(aws_ lambda invoke --function-name "$FUNCTION_NAME" \
 		--cli-binary-format raw-in-base64-out --payload "fileb://$dir/event.json" \
-		"$dir/reply.json" >/dev/null
+		--query FunctionError --output text "$dir/reply.json")"
+	if [ "$fn_error" != "None" ]; then
+		# The call reached Lambda but the function itself failed. Show the error's
+		# type only; its message and stack may hold data.
+		node -e '
+			let type = "unknown";
+			try { type = JSON.parse(require("fs").readFileSync(process.argv[2], "utf8")).errorType || type; } catch (e) {}
+			console.error("The function failed (" + process.argv[1] + "), error type: " +
+				String(type).replace(/[^A-Za-z0-9_.]/g, "").slice(0, 80) + ". See its log group.");
+		' "$fn_error" "$dir/reply.json"
+		exit 1
+	fi
 	node -e '
 		const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 		const b = JSON.parse(r.body || "{}");
@@ -233,13 +245,33 @@ invoke() {
 	' "$dir/reply.json"
 }
 
+# remove <what> <aws arguments...>: "already gone" only when AWS says the
+# resource does not exist. Any other error is shown and returned.
+remove() {
+	local what="$1" err="$secret_dir/remove.err"; shift
+	if aws_ "$@" >/dev/null 2>"$err"; then
+		echo "removed $what"
+	elif grep -qE '\((ResourceNotFoundException|NoSuchEntity|NoSuchEntityException)\)' "$err"; then
+		echo "$what already gone"
+	else
+		echo "could not remove $what:" >&2
+		cat "$err" >&2
+		return 1
+	fi
+}
+
 teardown() {
 	need_yes; check_account
-	aws_ lambda delete-function --function-name "$FUNCTION_NAME" 2>/dev/null && echo "deleted function" || echo "function already gone"
-	aws_ logs delete-log-group --log-group-name "$LOG_GROUP" 2>/dev/null && echo "deleted log group" || echo "log group already gone"
+	local failed=0
+	remove "function" lambda delete-function --function-name "$FUNCTION_NAME" || failed=1
+	remove "log group" logs delete-log-group --log-group-name "$LOG_GROUP" || failed=1
 	if [ -z "${ROLE_ARN:-}" ]; then
-		aws_ iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "$POLICY_ARN" 2>/dev/null || true
-		aws_ iam delete-role --role-name "$ROLE_NAME" 2>/dev/null && echo "deleted role" || echo "role already gone"
+		remove "role policy" iam detach-role-policy --role-name "$ROLE_NAME" --policy-arn "$POLICY_ARN" || failed=1
+		remove "role" iam delete-role --role-name "$ROLE_NAME" || failed=1
+	fi
+	if [ "$failed" != 0 ]; then
+		echo "Teardown is NOT complete: something above could not be removed. Fix it and run teardown again." >&2
+		exit 1
 	fi
 	echo "Teardown done. Also delete the local test key file and bundle zip."
 }

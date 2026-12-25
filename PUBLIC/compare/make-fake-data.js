@@ -127,7 +127,7 @@ function main() {
 		const features = reply.data.features.slice().sort((a, b) => a.properties.mamid - b.properties.mamid);
 		const numeric = numericKeys(features);
 		const newLayerId = nextLayerId++;
-		layerMap[oldId] = { layerId: newLayerId, keys: keyOrder(features) };
+		layerMap[oldId] = { layerId: newLayerId, keys: keyOrder(reply.data.features) };
 		idMap[oldId] = {};
 		const rows = features.map((f) => {
 			const featureId = nextFeatureId++;

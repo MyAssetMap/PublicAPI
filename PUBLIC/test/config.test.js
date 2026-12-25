@@ -166,3 +166,19 @@ test("refuses an id map that gives one mamid to two features", () => {
 		/repeats a mamid/
 	);
 });
+
+test("refuses ids that repeat once whitespace is trimmed", () => {
+	assert.throws(
+		() => readNewConfig(env({ NEW_API_LAYER_MAP: '{"101": 1, " 101": 2}' })),
+		/layer map repeats layer 101/
+	);
+	assert.throws(
+		() => readNewConfig(env({ NEW_API_FEATURE_ID_MAP: '{"101": {"1": 7}, " 101": {"2": 8}}' })),
+		/feature id map repeats layer 101/
+	);
+	assert.throws(
+		() => readNewConfig(env({ NEW_API_FEATURE_ID_MAP: '{"101": {"1": 7, " 1": 8}}' })),
+		/repeats a feature id/
+	);
+	assert.equal(readNewConfig(env({ NEW_API_LAYER_MAP: '{" 5 ": 50}' })).layerMap.get(5).layerId, 50);
+});

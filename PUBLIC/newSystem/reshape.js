@@ -87,8 +87,24 @@ function resolveMamid(row, attributes, idMap) {
 	return { value: row.feature_id, source: "featureId" };
 }
 
+// The mamid a row is listed under, for finding a feature by it.
+function legacyMamid(row, idMap) {
+	return resolveMamid(row, cleanAttributes(row), idMap).value;
+}
+
+// Sets an own property whatever the name is ("__proto__" included).
+function setOwn(object, key, value) {
+	Object.defineProperty(object, key, {
+		value: value,
+		enumerable: true,
+		configurable: true,
+		writable: true,
+	});
+}
+
+// No prototype, so a key the row lacks (even "constructor") reads undefined.
 function cleanAttributes(row) {
-	const out = {};
+	const out = Object.create(null);
 	const attributes = row.attributes || {};
 	for (const key of Object.keys(attributes)) {
 		if (INTRINSIC_KEYS.has(key)) continue;
@@ -156,7 +172,7 @@ function toLegacyFeatureCollection(rows, options) {
 				value = item.row.name;
 				stats.nameFromCoreColumn += 1;
 			}
-			properties[key] = legacyValue(value, stringify);
+			setOwn(properties, key, legacyValue(value, stringify));
 		}
 		const mamid = resolveMamid(item.row, attributes, options.idMap);
 		stats.mamidFrom[mamid.source] += 1;
@@ -177,6 +193,7 @@ function toLegacyFeatureCollection(rows, options) {
 module.exports = {
 	INTRINSIC_KEYS,
 	toLegacyFeatureCollection,
+	legacyMamid,
 	legacyValue,
 	legacyGeometry,
 	roundCoordinates,

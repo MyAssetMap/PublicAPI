@@ -136,6 +136,9 @@ function parseLayerMap(raw) {
 	for (const oldId of Object.keys(raw)) {
 		const entry = raw[oldId];
 		const oldLayerId = positiveInt(oldId, "Layer map key");
+		if (map.has(oldLayerId)) {
+			throw new ConfigError("The layer map repeats layer " + oldLayerId + ".");
+		}
 		let layerId;
 		let keys = null;
 		if (typeof entry === "number" || typeof entry === "string") {
@@ -175,6 +178,9 @@ function parseFeatureIdMap(raw) {
 	const byLayer = new Map();
 	for (const oldId of Object.keys(raw)) {
 		const oldLayerId = positiveInt(oldId, "Feature id map key");
+		if (byLayer.has(oldLayerId)) {
+			throw new ConfigError("The feature id map repeats layer " + oldLayerId + ".");
+		}
 		const pairs = raw[oldId];
 		if (pairs == null || typeof pairs !== "object" || Array.isArray(pairs)) {
 			throw new ConfigError(
@@ -189,6 +195,11 @@ function parseFeatureIdMap(raw) {
 			if (!Number.isSafeInteger(mamid)) {
 				throw new ConfigError(
 					"Feature id map for layer " + oldLayerId + " has a non-integer mamid."
+				);
+			}
+			if (toMamid.has(featureId)) {
+				throw new ConfigError(
+					"Feature id map for layer " + oldLayerId + " repeats a feature id."
 				);
 			}
 			if (toFeatureId.has(mamid)) {

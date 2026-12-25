@@ -148,3 +148,17 @@ test("uses the core name column only for a configured `name` key the attributes 
 	assert.equal(collection.features[1].properties.name, "Own");
 	assert.equal(stats.nameFromCoreColumn, 1);
 });
+
+test("treats __proto__ and constructor as ordinary attribute names", () => {
+	const { collection } = toLegacyFeatureCollection(
+		[row(1, JSON.parse('{"__proto__": "p", "a": "1"}')), row(2, { a: "2" })],
+		{ keys: ["a", "constructor"] }
+	);
+	assert.deepEqual(
+		collection.features.map((f) => JSON.stringify(f.properties)),
+		[
+			'{"a":"1","constructor":null,"__proto__":"p","mamid":1}',
+			'{"a":"2","constructor":null,"__proto__":null,"mamid":2}',
+		]
+	);
+});

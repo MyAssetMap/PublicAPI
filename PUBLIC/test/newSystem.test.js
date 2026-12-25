@@ -209,6 +209,30 @@ test("getJSONByFeatureID passes the new feature_id through without an id map", a
 	});
 });
 
+test("getJSONByFeatureID finds every mamid the listing returns", async () => {
+	const rows = [
+		feature(1000000000001, { lot: "1" }),
+		feature(1000000000002, { lot: "2", mamid: "17" }),
+		feature(1000000000003, { lot: "3" }),
+	];
+	const idMaps = ["", JSON.stringify({ [OLD_LAYER]: { "1000000000001": 31 } })];
+	await withServer({ layers: new Map([[NEW_LAYER, rows]]) }, async (url) => {
+		for (const idMap of idMaps) {
+			setEnv(url, { NEW_API_FEATURE_ID_MAP: idMap });
+			const listed = (await call("getJSONByLayerID", OLD_LAYER)).result.features;
+			assert.equal(listed.length, 3);
+			for (const f of listed) {
+				const { error, result } = await call("getJSONByFeatureID", OLD_LAYER, f.properties.mamid);
+				assert.equal(error, false);
+				assert.deepEqual(result.features, [f]);
+			}
+		}
+		// 1000000000001 is listed as 31, so its new id is not a mamid.
+		const hidden = await call("getJSONByFeatureID", OLD_LAYER, 1000000000001);
+		assert.deepEqual(hidden.result.features, []);
+	});
+});
+
 const BYPASS_HEADER = "x-vercel-protection-bypass";
 const BYPASS = "fake-bypass-for-tests";
 

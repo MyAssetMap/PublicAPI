@@ -191,33 +191,38 @@ async function main() {
 	const oldDir = path.join(runDir, "old");
 	const newDir = path.join(runDir, "new");
 
-	await fetchSource(config.old, layers, config.mapID, oldDir);
-	await fetchSource(config.new, layers, config.mapID, newDir);
+	let results;
+	try {
+		await fetchSource(config.old, layers, config.mapID, oldDir);
+		await fetchSource(config.new, layers, config.mapID, newDir);
 
-	const options = {
-		matchKeys: config.matchKeys,
-		redact: config.redact ? new RegExp(config.redact, "i") : undefined,
-		tolerance: config.tolerance,
-	};
-	const results = layers.map((layer) => {
-		try {
-			return { layer: layer, result: compareLayer(readReply(oldDir, layer), readReply(newDir, layer), options) };
-		} catch (e) {
-			return { layer: layer, error: e.message };
+		const options = {
+			matchKeys: config.matchKeys,
+			redact: config.redact ? new RegExp(config.redact, "i") : undefined,
+			tolerance: config.tolerance,
+		};
+		results = layers.map((layer) => {
+			try {
+				return { layer: layer, result: compareLayer(readReply(oldDir, layer), readReply(newDir, layer), options) };
+			} catch (e) {
+				return { layer: layer, error: e.message };
+			}
+		});
+
+		const meta = {
+			generatedAt: new Date().toISOString(),
+			oldSource: describe(config.old),
+			newSource: describe(config.new),
+			note: config.note,
+		};
+		fs.writeFileSync(path.join(runDir, "report.md"), renderReport(results, meta));
+		fs.writeFileSync(path.join(runDir, "report.json"), JSON.stringify({ meta: meta, results: results }, null, 2));
+	} finally {
+		// Replies hold customer data: remove them even when a fetch failed.
+		if (config.keepReplies === false) {
+			fs.rmSync(oldDir, { recursive: true, force: true });
+			fs.rmSync(newDir, { recursive: true, force: true });
 		}
-	});
-
-	const meta = {
-		generatedAt: new Date().toISOString(),
-		oldSource: describe(config.old),
-		newSource: describe(config.new),
-		note: config.note,
-	};
-	fs.writeFileSync(path.join(runDir, "report.md"), renderReport(results, meta));
-	fs.writeFileSync(path.join(runDir, "report.json"), JSON.stringify({ meta: meta, results: results }, null, 2));
-	if (config.keepReplies === false) {
-		fs.rmSync(oldDir, { recursive: true, force: true });
-		fs.rmSync(newDir, { recursive: true, force: true });
 	}
 
 	for (const r of results) {
@@ -225,10 +230,13 @@ async function main() {
 	}
 	console.log("report: " + path.join(runDir, "report.md"));
 	const bad = results.filter((r) => r.error || r.result.verdict === "DIFFERS").length;
-	process.exit(bad ? 1 : 0);
+	return bad ? 1 : 0;
 }
 
-main().catch((e) => {
-	console.error("compare failed:", e.message);
-	process.exit(2);
-});
+main().then(
+	(code) => process.exit(code),
+	(e) => {
+		console.error("compare failed:", e.message);
+		process.exit(2);
+	}
+);

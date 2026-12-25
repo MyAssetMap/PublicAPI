@@ -10,7 +10,8 @@ you choose; the report redacts values of keys matching `redact`.
 What it compares, per layer:
 
 - the wrapper: `success`, `message`, `data.type`, top-level and `data` keys;
-- feature counts, geometry types and feature-level keys (`id` must be absent);
+- feature counts, geometry types, and feature-level keys and values (`id` must
+  be absent);
 - features matched on the first of `matchKeys` that is unique on both sides
   (default `id`, then `mamid`; add a customer key such as a lot code), then per feature: keys only on one side,
   key order, value and type differences (with redacted examples), `mamid`;

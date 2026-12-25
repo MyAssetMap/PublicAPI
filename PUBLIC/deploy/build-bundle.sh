@@ -46,14 +46,18 @@ done
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out_abs="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
-work="$(mktemp -d)"
-trap 'rm -r "$work"' EXIT
+# Everything made here (the build folder, the zip, the test key) is private to
+# its owner. Only the modes INSIDE the zip are opened up, just before zipping.
+umask 077
+build_dir="$(mktemp -d)"
+trap 'rm -r "$build_dir"' EXIT
+work="$build_dir/bundle"
+mkdir "$work"
 
 if [ "$mode" = "temp" ]; then
 	unzip -q "$from" 'node_modules/*' 'tools/util.js' -d "$work"
 	key_file="$out_abs.test-key"
 	[ -e "$key_file" ] && { echo "Refusing to overwrite $key_file" >&2; exit 1; }
-	umask 077
 	test_key="uat-test-$(openssl rand -hex 24)"
 	printf '%s' "$test_key" > "$key_file"
 	TEST_KEY="$test_key" node -e '
@@ -69,7 +73,6 @@ if [ "$mode" = "temp" ]; then
 		fs.writeFileSync(process.argv[1], body);
 	' "$work/tools/config.js"
 	unset test_key
-	umask 022
 else
 	unzip -q "$from" -d "$work"
 	if [ "$add_sdk" = 1 ]; then
@@ -84,6 +87,9 @@ mkdir -p "$work/newSystem-data"
 [ -n "$layer_map" ] && cp "$layer_map" "$work/newSystem-data/layer-map.json"
 [ -n "$id_map" ] && cp "$id_map" "$work/newSystem-data/feature-id-map.json"
 
+# Lambda runs the code as another user, so every file must be world-readable
+# (0644, folders 0755). $build_dir stays 0700, so nobody else can reach these.
+chmod -R u+rwX,go+rX,go-w "$work"
 (cd "$work" && zip -q -r -X "$out_abs" .)
 echo "built $out_abs ($mode)"
 [ "$mode" = "temp" ] && echo "test key saved to $out_abs.test-key (not printed)"

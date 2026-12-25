@@ -67,8 +67,10 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
    - `mamid` is last: the old `mamid` from the id map, else a `mamid`
      attribute if the move kept one, else the new `feature_id` (stable int64);
    - coordinates are rounded to 9 decimals.
-5. `featureID` requests translate an old `mamid` through the id map (or
-   take a new `feature_id` without one) and use a `feature_id equals` filter.
+5. `featureID` requests take the `mamid` the listing returned. An id in the
+   id map is translated and read with a `feature_id equals` filter. Any other
+   id is tried as a `feature_id`, then looked for in the whole layer, because
+   a `mamid` attribute can only be matched by reading it.
 6. `GET /layer/mvt/get/...` answers "Vector tiles are not available." on the
    new path (no calls in the last 90 days).
 
@@ -80,7 +82,7 @@ not followed, so the key and the Vercel secret never reach another host.
 ## Tests
 
 ```bash
-cd PUBLIC && node --test test/*.test.js     # Node 18+; no installs needed
+cd PUBLIC && node --test test/*.test.js     # Node 22 (.nvmrc is for the old code); no installs needed
 ```
 
 ## Comparing old and new

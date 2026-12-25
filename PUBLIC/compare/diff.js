@@ -93,6 +93,26 @@ function geometryDelta(a, b) {
 	return { sameType: true, ok: d.ok, max: d.max };
 }
 
+// Counters and examples are keyed by names from the data, so they have no
+// prototype: a key such as "__proto__" or "constructor" is an ordinary entry.
+function dictionary() {
+	return Object.create(null);
+}
+
+function has(object, key) {
+	return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+// Differences outside `properties` and `geometry`, which have their own rules.
+function bumpFeatureFields(map, a, b) {
+	for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+		if (k === "properties" || k === "geometry") continue;
+		const same =
+			has(a, k) && has(b, k) && JSON.stringify(a[k]) === JSON.stringify(b[k]);
+		if (!same) bump(map, k);
+	}
+}
+
 function bump(map, key) {
 	map[key] = (map[key] || 0) + 1;
 }
@@ -108,18 +128,19 @@ function compareLayer(oldReply, newReply, options) {
 	const result = {
 		wrapper: compareWrapper(oldReply, newReply),
 		counts: { old: oldList.length, new: newList.length },
-		geometryTypes: { old: {}, new: {} },
+		geometryTypes: { old: dictionary(), new: dictionary() },
 		matchKey: null,
 		matched: 0,
 		unmatched: { old: 0, new: 0 },
-		featureLevelKeys: { old: {}, new: {} },
-		keysOnlyOld: {},
-		keysOnlyNew: {},
+		featureLevelKeys: { old: dictionary(), new: dictionary() },
+		featureLevelMismatches: dictionary(),
+		keysOnlyOld: dictionary(),
+		keysOnlyNew: dictionary(),
 		keyOrderDiffers: 0,
 		featureOrderSame: true,
-		valueMismatches: {},
-		typeChanges: {},
-		examples: {},
+		valueMismatches: dictionary(),
+		typeChanges: dictionary(),
+		examples: dictionary(),
 		mamidEqual: 0,
 		geometry: { typeMismatch: 0, shapeMismatch: 0, overTolerance: 0, maxDelta: 0 },
 	};
@@ -160,15 +181,16 @@ function compareLayer(oldReply, newReply, options) {
 	}
 
 	for (const [a, b] of pairs) {
+		bumpFeatureFields(result.featureLevelMismatches, a, b);
 		const pa = a.properties || {};
 		const pb = b.properties || {};
 		const ka = Object.keys(pa);
 		const kb = Object.keys(pb);
 		if (ka.join("\u0000") !== kb.join("\u0000")) result.keyOrderDiffers += 1;
-		for (const k of ka) if (!(k in pb)) bump(result.keysOnlyOld, k);
-		for (const k of kb) if (!(k in pa)) bump(result.keysOnlyNew, k);
+		for (const k of ka) if (!has(pb, k)) bump(result.keysOnlyOld, k);
+		for (const k of kb) if (!has(pa, k)) bump(result.keysOnlyNew, k);
 		for (const k of ka) {
-			if (!(k in pb)) continue;
+			if (!has(pb, k)) continue;
 			if (k === "mamid") {
 				if (pa[k] === pb[k]) result.mamidEqual += 1;
 				continue;
@@ -203,6 +225,7 @@ function compareLayer(oldReply, newReply, options) {
 		Object.keys(result.keysOnlyOld).length === 0 &&
 		Object.keys(result.keysOnlyNew).length === 0 &&
 		Object.keys(result.valueMismatches).length === 0 &&
+		Object.keys(result.featureLevelMismatches).length === 0 &&
 		result.geometry.typeMismatch === 0 &&
 		result.geometry.shapeMismatch === 0 &&
 		result.geometry.overTolerance === 0 &&
@@ -261,6 +284,7 @@ function renderReport(results, meta) {
 		} else lines.push("- Wrapper (`success`, `message`, `data.type`, keys): same");
 		lines.push("- Geometry types: old " + fmtCounts(c.geometryTypes.old) + "; new " + fmtCounts(c.geometryTypes.new));
 		lines.push("- Feature-level keys: old " + fmtCounts(c.featureLevelKeys.old) + "; new " + fmtCounts(c.featureLevelKeys.new));
+		lines.push("- Feature-level value mismatches: " + fmtCounts(c.featureLevelMismatches));
 		lines.push("- Property keys only in old: " + fmtCounts(c.keysOnlyOld));
 		lines.push("- Property keys only in new: " + fmtCounts(c.keysOnlyNew));
 		lines.push("- Features whose property key order differs: " + c.keyOrderDiffers);

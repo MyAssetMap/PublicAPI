@@ -5,8 +5,8 @@
 // between the two without changing its routes or its reply envelope.
 
 const { readNewConfig, ConfigError } = require("./config");
-const { fetchAllFeatures, fetchFeature, NewApiError } = require("./client");
-const { toLegacyFeatureCollection, legacyMamid } = require("./reshape");
+const { fetchAllFeatures, NewApiError } = require("./client");
+const { toLegacyFeatureCollection } = require("./reshape");
 
 let cachedConfig = null;
 
@@ -86,20 +86,6 @@ function reshape(config, layer, rows) {
 	return result.collection;
 }
 
-// Finds the feature listed under `mamid`, by the rules reshape.js lists it by:
-// the id map, then a `mamid` attribute, then the new feature_id. Only the
-// first and last can be asked for directly, so a feature known by its
-// attribute is found by reading the layer. Returns [] or [row].
-async function findByMamid(options, idMap, mamid) {
-	if (idMap && idMap.toFeatureId.has(mamid)) {
-		return fetchFeature(options, idMap.toFeatureId.get(mamid));
-	}
-	const isMatch = (row) => legacyMamid(row, idMap) === mamid;
-	const direct = (await fetchFeature(options, mamid)).filter(isMatch);
-	if (direct.length > 0) return direct;
-	return (await fetchAllFeatures(options)).filter(isMatch).slice(0, 1);
-}
-
 module.exports = class NewSystemSource {
 	static getJSONByLayerID(layerID, callback) {
 		let config;
@@ -116,7 +102,10 @@ module.exports = class NewSystemSource {
 			.catch((e) => fail(callback, e));
 	}
 
-	// featureID is the `mamid` the layer listing returned for the feature.
+	// featureID is the `mamid` the layer listing returned for the feature. The
+	// reply is picked out of that listing, so it is the same feature with the
+	// same keys: a key may exist only on other rows, and a `mamid` may come
+	// from an attribute, so neither can be known from one row.
 	static getJSONByFeatureID(layerID, featureID, callback) {
 		let config;
 		try {
@@ -132,8 +121,12 @@ module.exports = class NewSystemSource {
 			return callback(true, "Feature ID (`featureID`) is invalid.");
 		}
 
-		findByMamid(searchOptions(config, layer), layer.idMap, requested)
-			.then((rows) => callback(false, reshape(config, layer, rows)))
+		fetchAllFeatures(searchOptions(config, layer))
+			.then((rows) => {
+				const collection = reshape(config, layer, rows);
+				const listed = collection.features.find((f) => f.properties.mamid === requested);
+				callback(false, { type: collection.type, features: listed ? [listed] : [] });
+			})
 			.catch((e) => fail(callback, e));
 	}
 

@@ -67,10 +67,9 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
    - `mamid` is last: the old `mamid` from the id map, else a `mamid`
      attribute if the move kept one, else the new `feature_id` (stable int64);
    - coordinates are rounded to 9 decimals.
-5. `featureID` requests take the `mamid` the listing returned. An id in the
-   id map is translated and read with a `feature_id equals` filter. Any other
-   id is tried as a `feature_id`, then looked for in the whole layer, because
-   a `mamid` attribute can only be matched by reading it.
+5. `featureID` requests take a `mamid` the listing returned. The layer is read
+   as above and that one feature is returned from it, so it has the same keys
+   and values as in the listing.
 6. `GET /layer/mvt/get/...` answers "Vector tiles are not available." on the
    new path (no calls in the last 90 days).
 

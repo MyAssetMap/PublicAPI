@@ -148,13 +148,4 @@ async function fetchAllFeatures(options) {
 	throw new NewApiError("The layer has more pages than the walk allows.", 200, "too_many_pages");
 }
 
-// Reads one feature by its new feature_id. Returns [] or [row].
-async function fetchFeature(options, featureId) {
-	const result = await searchPage(options, {
-		filters: [{ key: "feature_id", operator: "equals", value: String(featureId) }],
-		limit: 1,
-	});
-	return result.rows;
-}
-
-module.exports = { NewApiError, fetchAllFeatures, fetchFeature, postJSON };
+module.exports = { NewApiError, fetchAllFeatures, postJSON };

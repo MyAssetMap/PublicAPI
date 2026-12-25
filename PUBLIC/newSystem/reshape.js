@@ -87,11 +87,6 @@ function resolveMamid(row, attributes, idMap) {
 	return { value: row.feature_id, source: "featureId" };
 }
 
-// The mamid a row is listed under, for finding a feature by it.
-function legacyMamid(row, idMap) {
-	return resolveMamid(row, cleanAttributes(row), idMap).value;
-}
-
 // Sets an own property whatever the name is ("__proto__" included).
 function setOwn(object, key, value) {
 	Object.defineProperty(object, key, {
@@ -193,7 +188,6 @@ function toLegacyFeatureCollection(rows, options) {
 module.exports = {
 	INTRINSIC_KEYS,
 	toLegacyFeatureCollection,
-	legacyMamid,
 	legacyValue,
 	legacyGeometry,
 	roundCoordinates,

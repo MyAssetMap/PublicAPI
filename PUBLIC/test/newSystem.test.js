@@ -181,7 +181,7 @@ test("a configuration error is reported without the values", async () => {
 });
 
 test("getJSONByFeatureID maps the old mamid through the id map", async () => {
-	await withServer({}, async (url, server) => {
+	await withServer({}, async (url) => {
 		setEnv(url, {
 			NEW_API_FEATURE_ID_MAP: JSON.stringify({
 				[OLD_LAYER]: { "1000000000003": 31 },
@@ -192,10 +192,6 @@ test("getJSONByFeatureID maps the old mamid through the id map", async () => {
 		assert.equal(result.features.length, 1);
 		assert.equal(result.features[0].properties.mamid, 31);
 		assert.equal(result.features[0].properties.lot, "3");
-		assert.deepEqual(server.stats.bodies[0].filters, [
-			{ key: "feature_id", operator: "equals", value: "1000000000003" },
-		]);
-
 		const missing = await call("getJSONByFeatureID", OLD_LAYER, 999);
 		assert.deepEqual(missing.result, { type: "FeatureCollection", features: [] });
 	});
@@ -209,11 +205,11 @@ test("getJSONByFeatureID passes the new feature_id through without an id map", a
 	});
 });
 
-test("getJSONByFeatureID finds every mamid the listing returns", async () => {
+test("getJSONByFeatureID returns each feature exactly as the listing does", async () => {
 	const rows = [
 		feature(1000000000001, { lot: "1" }),
 		feature(1000000000002, { lot: "2", mamid: "17" }),
-		feature(1000000000003, { lot: "3" }),
+		feature(1000000000003, { lot: "3", onlyHere: "x" }),
 	];
 	const idMaps = ["", JSON.stringify({ [OLD_LAYER]: { "1000000000001": 31 } })];
 	await withServer({ layers: new Map([[NEW_LAYER, rows]]) }, async (url) => {
@@ -221,6 +217,7 @@ test("getJSONByFeatureID finds every mamid the listing returns", async () => {
 			setEnv(url, { NEW_API_FEATURE_ID_MAP: idMap });
 			const listed = (await call("getJSONByLayerID", OLD_LAYER)).result.features;
 			assert.equal(listed.length, 3);
+			assert.equal(listed[0].properties.onlyHere, null);
 			for (const f of listed) {
 				const { error, result } = await call("getJSONByFeatureID", OLD_LAYER, f.properties.mamid);
 				assert.equal(error, false);
@@ -260,8 +257,8 @@ test("the Vercel bypass header goes on every request, retries and pages included
 			assert.equal((await call("getJSONByLayerID", OLD_LAYER)).error, false);
 			assert.equal((await call("getJSONByFeatureID", OLD_LAYER, 1000000000005)).error, false);
 		});
-		// Three pages, one 503 retry, one single-feature read.
-		assert.deepEqual(seen.map((h) => h[BYPASS_HEADER]), Array(5).fill(BYPASS));
+		// Three pages and one 503 retry, then three pages for the single feature.
+		assert.deepEqual(seen.map((h) => h[BYPASS_HEADER]), Array(7).fill(BYPASS));
 		assert.ok(seen.every((h) => h.authorization === "Bearer " + KEY));
 		assert.ok(!logged.includes(BYPASS));
 	});

@@ -23,6 +23,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
+const readJSON = require("./read-json");
+
 const MAX_LIMIT = 1000;
 const MAX_OFFSET = 100000;
 const TOTAL_CAP = 100000;
@@ -51,7 +53,7 @@ function loadLayers(dataDir) {
 	for (const file of fs.readdirSync(dataDir)) {
 		const m = /^([0-9]+)\.json$/.exec(file);
 		if (!m) continue;
-		const rows = JSON.parse(fs.readFileSync(path.join(dataDir, file), "utf8"));
+		const rows = readJSON(path.join(dataDir, file));
 		layers.set(Number(m[1]), rows.slice().sort((a, b) => a.feature_id - b.feature_id));
 	}
 	return layers;

@@ -173,6 +173,41 @@ test("an API failure becomes a generic message with no key or URL in it", async 
 	});
 });
 
+test("the API's error text is logged only when it is a short code, always with the status", async (t) => {
+	let error;
+	const server = http.createServer((req, res) => {
+		res.writeHead(418, { "Content-Type": "application/json" });
+		res.end(JSON.stringify({ error }));
+	});
+	const url = await listen(server, 0);
+	try {
+		setEnv(url);
+		for (const [sent, logged] of [
+			["layer_not_found", "layer_not_found"],
+			["forbidden", "forbidden"],
+			["key " + KEY + " refused", "unexpected_response"],
+			["mamk_0a1b2c3d", "unexpected_response"],
+			["https://api.example.test/x", "unexpected_response"],
+			["someone@example.test", "unexpected_response"],
+			["Made Up Value", "unexpected_response"],
+			["layer_not_found\nmore", "unexpected_response"],
+			["a".repeat(41), "unexpected_response"],
+			[{ value: "x" }, "unexpected_response"],
+			[undefined, "unexpected_response"],
+		]) {
+			error = sent;
+			let reply;
+			const lines = await captureConsole(t, async () => {
+				reply = await call("getJSONByLayerID", OLD_LAYER);
+			});
+			assert.equal(lines, "new-system API error: 418 " + logged);
+			assert.deepEqual(reply, { error: true, result: "API Error: the layer service did not answer." });
+		}
+	} finally {
+		await new Promise((r) => server.close(r));
+	}
+});
+
 test("a configuration error is reported without the values", async () => {
 	setEnv("https://x.test", { NEW_API_ORG_ID: "abc" });
 	const { error, result } = await call("getJSONByLayerID", OLD_LAYER);

@@ -25,6 +25,7 @@ const https = require("https");
 const { execFileSync } = require("child_process");
 
 const { compareLayer, renderReport } = require("./diff");
+const readJSON = require("./read-json");
 
 const ROOT = path.join(__dirname, "..");
 
@@ -153,7 +154,7 @@ function fetchLambda(source, layers, mapID, outDir) {
 			];
 			if (source.profile) awsArgs.push("--profile", source.profile);
 			execFileSync("aws", awsArgs, { stdio: ["ignore", "ignore", "inherit"] });
-			const res = JSON.parse(fs.readFileSync(replyFile, "utf8"));
+			const res = readJSON(replyFile);
 			const out = res.isBase64Encoded ? Buffer.from(res.body, "base64").toString("utf8") : res.body;
 			fs.writeFileSync(path.join(outDir, layer + ".json"), out == null ? JSON.stringify(res) : out);
 			fs.rmSync(eventFile);
@@ -184,7 +185,7 @@ function readReply(dir, layer) {
 
 async function main() {
 	const configPath = path.resolve(arg("--config", path.join(__dirname, "compare.local.json")));
-	const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+	const config = readJSON(configPath);
 	const layers = config.layers.map(Number);
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const runDir = path.resolve(ROOT, config.outDir || "compare/out", stamp);

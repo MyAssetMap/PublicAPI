@@ -28,6 +28,7 @@
 const fs = require("fs");
 const path = require("path");
 
+const readJSON = require("./read-json");
 const {
 	CORE_COLUMNS,
 	currencyNumber,
@@ -95,7 +96,7 @@ function main() {
 	const idMap = {};
 
 	for (const oldId of files) {
-		const reply = JSON.parse(fs.readFileSync(path.join(oldDir, oldId + ".json"), "utf8"));
+		const reply = readJSON(path.join(oldDir, oldId + ".json"));
 		const features = reply.data.features.slice().sort((a, b) => a.properties.mamid - b.properties.mamid);
 		const numeric = numericKeys(features);
 		const newLayerId = nextLayerId++;
@@ -156,4 +157,9 @@ function main() {
 	fs.writeFileSync(path.join(outDir, "feature-id-map.json"), JSON.stringify(idMap));
 }
 
-main();
+try {
+	main();
+} catch (e) {
+	console.error("make-fake-data failed:", e.message);
+	process.exit(1);
+}

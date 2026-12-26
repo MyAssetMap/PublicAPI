@@ -17,6 +17,10 @@ const https = require("https");
 const USER_AGENT = "myassetmap-public-api-lambda";
 const MAX_PAGES = 1000;
 
+// The API's `error` is logged, so only a short code ("search_busy") is kept.
+// No digits, spaces or punctuation: a key, URL, id or email never fits.
+const ERROR_CODE = /^(?=.{1,40}$)[a-z]+(_[a-z]+)*$/;
+
 class NewApiError extends Error {
 	constructor(message, status, code) {
 		super(message);
@@ -102,7 +106,7 @@ async function searchPage(options, body) {
 		response = await postJSON(url, body, options);
 	}
 	if (response.status !== 200 || !response.json || !Array.isArray(response.json.rows)) {
-		const code = response.json && typeof response.json.error === "string"
+		const code = response.json && typeof response.json.error === "string" && ERROR_CODE.test(response.json.error)
 			? response.json.error
 			: "unexpected_response";
 		throw new NewApiError(

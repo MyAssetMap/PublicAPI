@@ -13,7 +13,13 @@ function snapshot(layerID) {
 	if (!dir) return null;
 	const file = path.join(dir, String(layerID) + ".json");
 	if (!fs.existsSync(file)) return null;
-	return JSON.parse(fs.readFileSync(file, "utf8")).data;
+	const text = fs.readFileSync(file, "utf8");
+	try {
+		return JSON.parse(text).data;
+	} catch (e) {
+		// The parser's error quotes the reply (as in compare/read-json.js, not in the bundle).
+		throw new Error(file + " is not valid JSON");
+	}
 }
 
 module.exports = class OfflineTiles {

@@ -92,6 +92,47 @@ test("saved replies are removed when the second source fails and keepReplies is 
 	});
 });
 
+test("a malformed input file is named, and none of its contents are printed", () => {
+	withTempDir((dir) => {
+		const bad = path.join(dir, "old", "1.json");
+		const ids = path.join(dir, "ids.json");
+		const badIds = path.join(dir, "bad-ids.json");
+		fs.mkdirSync(path.join(dir, "old"));
+		fs.writeFileSync(ids, '{"1": 2}');
+		const stub = path.join(COMPARE, "offline-stubs", "tools", "tiles.js");
+		fs.writeFileSync(
+			path.join(dir, "index.js"),
+			"exports.handler = async () => require(" + JSON.stringify(stub) + ").getJSONByLayerID(1, () => {});"
+		);
+		const old = path.join(dir, "old");
+		const cases = [
+			["make-fake-data.js", ["--old", old, "--out", path.join(dir, "out")], bad],
+			["make-layer-map.js", ["--old", old, "--layer-map-in", ids, "--out", path.join(dir, "out")], bad],
+			["make-layer-map.js", ["--old", old, "--layer-map-in", badIds], badIds],
+			["run.js", ["--config", badIds], badIds],
+			["fake-new-api.js", ["--data", old], bad],
+			// The offline bundle's old path, through the handler invoker.
+			["invoke-handler.js", ["--bundle", dir, "--out", path.join(dir, "out"), "--layers", "1"], bad],
+		];
+		// Broken at the start, in the middle and at the end.
+		for (const text of ["MADEUPVALUE", '{"owner": MADEUPVALUE}', '{"owner": "MADEUPVALUE"']) {
+			fs.writeFileSync(bad, text);
+			fs.writeFileSync(badIds, text);
+			for (const [script, args, file] of cases) {
+				const child = spawnSync(process.execPath, [path.join(COMPARE, script), ...args], {
+					encoding: "utf8",
+					env: { ...process.env, FAKE_API_KEY: "fake", COMPARE_PUBLIC_KEY: "fake", OLD_SNAPSHOT_DIR: old },
+					timeout: 10000,
+				});
+				const printed = child.stdout + child.stderr;
+				assert.ok(child.status > 0, script);
+				assert.ok(printed.includes(file + " is not valid JSON"), script + ": " + printed);
+				assert.ok(!/MADE|owner/.test(printed), script + ": " + printed);
+			}
+		}
+	});
+});
+
 test("the fake data's layer map keeps the old reply's key order", () => {
 	withTempDir((dir) => {
 		const old = path.join(dir, "old");

@@ -19,6 +19,7 @@
 const fs = require("fs");
 const path = require("path");
 
+const readJSON = require("./read-json");
 const { parseLayerMap } = require("../newSystem/config");
 const { FORMAT_CURRENCY, FORMAT_NUMBER, MAMID, formatCurrency } = require("../newSystem/reshape");
 
@@ -172,12 +173,7 @@ function findRenames(oldKeys, newFeatures) {
 function readFeatures(dir, oldId) {
 	const file = path.join(dir, oldId + ".json");
 	if (!fs.existsSync(file)) return null;
-	let reply;
-	try {
-		reply = JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch (e) {
-		throw new Error("layer " + oldId + ": the saved reply is not JSON");
-	}
+	const reply = readJSON(file);
 	if (!reply || !reply.data || !Array.isArray(reply.data.features)) {
 		throw new Error("layer " + oldId + ": the saved reply has no features list");
 	}
@@ -247,7 +243,7 @@ function main(args) {
 	const oldDir = path.resolve(arg("--old"));
 	const newDir = arg("--new", null);
 	const outDir = path.resolve(arg("--out", path.join(__dirname, "out")));
-	const inMap = JSON.parse(fs.readFileSync(path.resolve(arg("--layer-map-in")), "utf8"));
+	const inMap = readJSON(path.resolve(arg("--layer-map-in")));
 
 	const { map, notes } = makeLayerMap(inMap, oldDir, newDir && path.resolve(newDir));
 	fs.mkdirSync(outDir, { recursive: true });

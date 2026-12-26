@@ -24,6 +24,7 @@ const { FORMAT_CURRENCY, FORMAT_NUMBER, MAMID, formatCurrency } = require("../ne
 
 const DOLLARS = /^\s*(-?)\s*\$\s*(-?)\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*$/;
 const PLAIN = /^\s*-?[0-9][0-9,]*(\.[0-9]+)?\s*$/;
+const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 
 // Columns the move puts in the feature's own name/description, not in attributes.
 const CORE_COLUMNS = ["name", "description"];
@@ -55,18 +56,37 @@ function keyOrder(features) {
 	return [...order];
 }
 
+// Fields whose every value is a plain number, which the move turns into numbers.
+function numericKeys(features) {
+	const candidates = new Map();
+	for (const f of features) {
+		for (const [k, v] of Object.entries(f.properties || {})) {
+			if (k === MAMID) continue;
+			if (!candidates.has(k)) candidates.set(k, true);
+			if (v === null) continue;
+			if (typeof v === "number") continue;
+			if (typeof v !== "string" || !NUMBER.test(v)) {
+				candidates.set(k, false);
+			}
+		}
+	}
+	return new Set([...candidates].filter(([, ok]) => ok).map(([k]) => k));
+}
+
 // Returns { formats: Map<field, format>, inexact: Map<field, count> }.
 //   number:   every value is a JSON number (the old column was numeric).
-//   currency: more values are "$" text than plain numbers. The new API has the
-//             bare number for both, so one of the two forms must win.
+//   currency: at least as many values are "$" text as plain numbers. The new API
+//             has the bare number for both, so one of the two forms must win.
 // `inexact` counts the number-like text that will come back written differently.
 function describeFields(features) {
 	const formats = new Map();
 	const inexact = new Map();
+	const numeric = numericKeys(features);
 	for (const key of keyOrder(features)) {
 		let numbers = 0;
 		let others = 0;
 		let plain = 0;
+		let rewritten = 0; // "1.50" -> "1.5"
 		const dollars = [];
 		for (const f of features) {
 			const v = (f.properties || {})[key];
@@ -76,10 +96,12 @@ function describeFields(features) {
 			if (typeof v !== "string") continue;
 			if (currencyNumber(v) !== null) dollars.push(v);
 			else if (PLAIN.test(v)) plain += 1;
+			if (numeric.has(key) && String(Number(v)) !== v) rewritten += 1;
 		}
 		if (numbers > 0 && others === 0) formats.set(key, FORMAT_NUMBER);
+		if (rewritten > 0) inexact.set(key, rewritten);
 		if (dollars.length === 0) continue;
-		if (dollars.length > plain) {
+		if (dollars.length >= plain) {
 			formats.set(key, FORMAT_CURRENCY);
 			const changed = dollars.filter((v) => formatCurrency(currencyNumber(v)) !== v).length;
 			if (changed + plain > 0) inexact.set(key, changed + plain);
@@ -224,11 +246,13 @@ function main(args) {
 
 module.exports = {
 	CORE_COLUMNS,
+	PLAIN,
 	currencyNumber,
 	describeFields,
 	findRenames,
 	keyOrder,
 	makeLayerMap,
+	numericKeys,
 	sanitizeKey,
 };
 

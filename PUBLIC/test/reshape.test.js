@@ -197,14 +197,14 @@ test("a currency field keeps null and values that are not amounts as they are", 
 });
 
 test("a number field stays a JSON number; what is not a number is unchanged", () => {
-	const values = [12, 0.5, "12", "-1.25", null, "007", "n/a", "", "9007199254740993"];
+	const values = [12, 0.5, "12", "-1.25", null, "007", "n/a", "", "9007199254740993", "1e-400", "-0.1E-400", "0", "0e5", "60"];
 	const out = properties(values.map((v, i) => row(i + 1, { n: v })), {
 		keys: ["n"],
 		formats: new Map([["n", "number"]]),
 	});
 	assert.deepEqual(
 		out.map((p) => p.n),
-		[12, 0.5, 12, -1.25, null, "007", "n/a", "", "9007199254740993"]
+		[12, 0.5, 12, -1.25, null, "007", "n/a", "", "9007199254740993", "1e-400", "-0.1E-400", 0, 0, 60]
 	);
 });
 

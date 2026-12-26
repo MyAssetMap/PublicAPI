@@ -74,8 +74,9 @@ node compare/make-layer-map.js --old /tmp/pub/old --layer-map-in /tmp/pub/ids.js
 
 - **Keys:** the old reply's order.
 - **`number`:** every value of the field is a JSON number.
-- **`currency`:** more values are `$` text than plain numbers. The script prints
-  how many amounts will still be written differently.
+- **`currency`:** at least as many values are `$` text as plain numbers. The script
+  prints how many amounts will still be written differently, plain number text
+  such as `1.50` (`1.5`) included.
 - **Renames:** the old name has no value in the new reply, and its normalized name
   is there as an extra field. Without `--new` the likely renames are only printed.
   When several old fields normalize to one name (`foo` and `foo_`), the script

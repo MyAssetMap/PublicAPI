@@ -115,8 +115,8 @@ not followed, so the key and the Vercel secret never reach another host.
 These are accepted:
 
 - **Whole-dollar prices.** Old text `$1,234` comes back as `$1,234.00`: the new
-  API has the number 1234 for both. Likewise a plain `1234` in a field that
-  mostly held `$` text.
+  API has the number 1234 for both. Likewise a plain `1234` in a
+  `currency` field.
 - **Polygons.** An old `Polygon` feature comes back as a `MultiPolygon` with one
   part. The old replies already mixed both types.
 - **Empty text.** An old empty string comes back as `null`.

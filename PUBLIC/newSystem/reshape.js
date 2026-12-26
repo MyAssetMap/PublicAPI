@@ -61,8 +61,10 @@ function formattedValue(value, format) {
 		if (typeof value === "number") return value;
 		if (typeof value === "string" && JSON_NUMBER.test(value)) {
 			const number = Number(value);
-			// Digits JavaScript cannot hold stay text.
-			if (Number.isSafeInteger(Math.trunc(number))) return number;
+			// Numbers JavaScript cannot hold stay text: too many digits, or so
+			// small ("1e-400") that they would become zero.
+			const vanished = number === 0 && /[1-9]/.test(value.split(/e/i)[0]);
+			if (!vanished && Number.isSafeInteger(Math.trunc(number))) return number;
 		}
 	}
 	return undefined;

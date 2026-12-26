@@ -92,6 +92,49 @@ test("a field is currency when dollar text outnumbers plain numbers, and counts 
 	assert.deepEqual([...inexact], [["mostly", 2], ["rarely", 1]]);
 });
 
+test("a tie between dollar text and plain numbers is currency", () => {
+	const { formats, inexact } = describeFields(
+		features([{ price: "$1.00" }, { price: "10" }, { price: "$2.00" }, { price: "20" }, { price: null }])
+	);
+	assert.deepEqual([...formats], [["price", "currency"]]);
+	assert.deepEqual([...inexact], [["price", 2]]);
+});
+
+test("counts plain number text the move will rewrite", () => {
+	const { formats, inexact } = describeFields(
+		features([
+			{ size: "1.50", count: "12", code: "007", mixed: "2.50" },
+			{ size: "2.00", count: "0", code: "008", mixed: "n/a" },
+			{ size: "3", count: null, code: "009", mixed: null },
+		])
+	);
+	assert.equal(formats.size, 0);
+	assert.deepEqual([...inexact], [["size", 2]]);
+});
+
+test("the fake move turns every amount in a price field into a number, whatever its format", () => {
+	withTempDir((dir) => {
+		const old = [
+			{ few: "10", most: "$1.00", mamid: 1 },
+			{ few: "2,000", most: "$2.00", mamid: 2 },
+			{ few: "$3.00", most: "3", mamid: 3 },
+		];
+		writeJSON(path.join(dir, "old", "101.json"), reply(old));
+		const child = run("make-fake-data.js", "--old", path.join(dir, "old"), "--out", path.join(dir, "fake"));
+		assert.equal(child.status, 0, child.stderr);
+		const rows = loadLayers(path.join(dir, "fake", "fake-api-data")).get(9001);
+		assert.deepEqual(rows.map((r) => r.attributes.few), [10, 2000, 3]);
+		assert.deepEqual(rows.map((r) => r.attributes.most), [1, 2, 3]);
+
+		// So the comparison shows what the map cannot restore.
+		const entry = parseLayerMap(readJSON(path.join(dir, "fake", "layer-map.json"))).get(101);
+		assert.deepEqual([...entry.formats], [["most", "currency"]]);
+		const { collection } = toLegacyFeatureCollection(rows, entry);
+		const result = compareLayer(reply(old), { success: true, message: "ok", data: collection }, { matchKeys: [] });
+		assert.deepEqual({ ...result.valueMismatches }, { few: 2, most: 1 });
+	});
+});
+
 test("does not guess renames for fields that share a new name", () => {
 	const found = findRenames(
 		["foo_", "foo", "foo__2", "bar_"],

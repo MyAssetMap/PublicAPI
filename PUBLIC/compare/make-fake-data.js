@@ -10,8 +10,8 @@
 //     out (the harder case for the reshaper);
 //   - number-like text becomes a JSON number on keys whose every value is a
 //     plain number (the migration's number/currency conversion and its
-//     "infer number where safe" for text columns), and price text
-//     ("$1,234.00") becomes one wherever it parses;
+//     "infer number where safe" for text columns), and in a field
+//     with any "$1,234.00" text, every amount becomes one, "$" or plain;
 //   - field names are normalized (`foo_` -> `foo`, `foo__2` -> `foo_2`), with a
 //     numeric suffix when two fields land on one name;
 //   - geometry is 2D GeoJSON at full precision (a tiny offset is added below
@@ -28,29 +28,19 @@
 const fs = require("fs");
 const path = require("path");
 
-const { CORE_COLUMNS, currencyNumber, describeFields, keyOrder, sanitizeKey } = require("./make-layer-map");
+const {
+	CORE_COLUMNS,
+	PLAIN,
+	currencyNumber,
+	describeFields,
+	keyOrder,
+	numericKeys,
+	sanitizeKey,
+} = require("./make-layer-map");
 
 function arg(name, fallback) {
 	const i = process.argv.indexOf(name);
 	return i === -1 ? fallback : process.argv[i + 1];
-}
-
-const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
-
-function numericKeys(features) {
-	const candidates = new Map();
-	for (const f of features) {
-		for (const [k, v] of Object.entries(f.properties || {})) {
-			if (k === "mamid") continue;
-			if (!candidates.has(k)) candidates.set(k, true);
-			if (v === null) continue;
-			if (typeof v === "number") continue;
-			if (typeof v !== "string" || !NUMBER.test(v)) {
-				candidates.set(k, false);
-			}
-		}
-	}
-	return new Set([...candidates].filter(([, ok]) => ok).map(([k]) => k));
 }
 
 function offsetCoords(c) {
@@ -111,6 +101,12 @@ function main() {
 		const newLayerId = nextLayerId++;
 		const keys = keyOrder(reply.data.features);
 		const formats = describeFields(features).formats;
+		// Whatever format the map picks, or a price it cannot restore would look the same.
+		const priced = new Set(
+			keys.filter((k) =>
+				features.some((f) => typeof f.properties[k] === "string" && currencyNumber(f.properties[k]) !== null)
+			)
+		);
 		const names = newNames(keys);
 		const renamed = [...names].filter(([oldName, newName]) => oldName !== newName);
 		layerMap[oldId] = {
@@ -128,8 +124,9 @@ function main() {
 				if (v === null || !names.has(k)) continue;
 				let value = v;
 				if (typeof v === "string") {
-					if (numeric.has(k)) value = Number(v);
-					else if (formats.get(k) === "currency" && currencyNumber(v) !== null) value = currencyNumber(v);
+					if (priced.has(k) && currencyNumber(v) !== null) value = currencyNumber(v);
+					else if (priced.has(k) && PLAIN.test(v)) value = Number(v.replace(/,/g, ""));
+					else if (numeric.has(k)) value = Number(v);
 				}
 				attributes[names.get(k)] = value;
 			}

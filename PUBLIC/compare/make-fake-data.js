@@ -30,11 +30,11 @@ const path = require("path");
 
 const {
 	CORE_COLUMNS,
-	PLAIN,
 	currencyNumber,
 	describeFields,
 	keyOrder,
 	numericKeys,
+	plainNumber,
 	sanitizeKey,
 } = require("./make-layer-map");
 
@@ -125,7 +125,7 @@ function main() {
 				let value = v;
 				if (typeof v === "string") {
 					if (priced.has(k) && currencyNumber(v) !== null) value = currencyNumber(v);
-					else if (priced.has(k) && PLAIN.test(v)) value = Number(v.replace(/,/g, ""));
+					else if (priced.has(k) && plainNumber(v) !== null) value = plainNumber(v);
 					else if (numeric.has(k)) value = Number(v);
 				}
 				attributes[names.get(k)] = value;

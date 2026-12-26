@@ -30,12 +30,23 @@ const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 const CORE_COLUMNS = ["name", "description"];
 const RESERVED = new Set(CORE_COLUMNS.concat(["feature_id", "geometry", "layer_id", "created_at"]));
 
+// Digits as a number; null when JavaScript would make them zero or Infinity.
+function representable(digits) {
+	const number = Number(digits.replace(/,/g, ""));
+	return Number.isFinite(number) && (number !== 0 || !/[1-9]/.test(digits)) ? number : null;
+}
+
+// "1,234.50" -> 1234.5; null when the text is not a plain amount.
+function plainNumber(text) {
+	return PLAIN.test(text) ? representable(text) : null;
+}
+
 // "$1,234.00" -> 1234; null when the text is not a "$" amount.
 function currencyNumber(text) {
 	const m = DOLLARS.exec(text);
 	if (!m || (m[1] && m[2])) return null;
-	const size = Number(m[3].replace(/,/g, ""));
-	return m[1] || m[2] ? -size : size;
+	const size = representable(m[3]);
+	return size !== null && (m[1] || m[2]) ? -size : size;
 }
 
 // The attribute key the move gives a column (SanitizeKey in myassetmap-api's
@@ -65,7 +76,7 @@ function numericKeys(features) {
 			if (!candidates.has(k)) candidates.set(k, true);
 			if (v === null) continue;
 			if (typeof v === "number") continue;
-			if (typeof v !== "string" || !NUMBER.test(v)) {
+			if (typeof v !== "string" || !NUMBER.test(v) || plainNumber(v) === null) {
 				candidates.set(k, false);
 			}
 		}
@@ -86,7 +97,7 @@ function describeFields(features) {
 		let numbers = 0;
 		let others = 0;
 		let plain = 0;
-		let rewritten = 0; // "1.50" -> "1.5"
+		let rewritten = 0; // plain text: "1.50" -> "1.5", "2,000" -> "2000"
 		const dollars = [];
 		for (const f of features) {
 			const v = (f.properties || {})[key];
@@ -95,18 +106,20 @@ function describeFields(features) {
 			else others += 1;
 			if (typeof v !== "string") continue;
 			if (currencyNumber(v) !== null) dollars.push(v);
-			else if (PLAIN.test(v)) plain += 1;
-			if (numeric.has(key) && String(Number(v)) !== v) rewritten += 1;
+			else if (plainNumber(v) !== null) {
+				plain += 1;
+				if (String(plainNumber(v)) !== v) rewritten += 1;
+			}
 		}
 		if (numbers > 0 && others === 0) formats.set(key, FORMAT_NUMBER);
-		if (rewritten > 0) inexact.set(key, rewritten);
+		if (numeric.has(key) && rewritten > 0) inexact.set(key, rewritten);
 		if (dollars.length === 0) continue;
 		if (dollars.length >= plain) {
 			formats.set(key, FORMAT_CURRENCY);
 			const changed = dollars.filter((v) => formatCurrency(currencyNumber(v)) !== v).length;
 			if (changed + plain > 0) inexact.set(key, changed + plain);
 		} else {
-			inexact.set(key, dollars.length);
+			inexact.set(key, dollars.length + rewritten);
 		}
 	}
 	return { formats, inexact };
@@ -246,13 +259,13 @@ function main(args) {
 
 module.exports = {
 	CORE_COLUMNS,
-	PLAIN,
 	currencyNumber,
 	describeFields,
 	findRenames,
 	keyOrder,
 	makeLayerMap,
 	numericKeys,
+	plainNumber,
 	sanitizeKey,
 };
 

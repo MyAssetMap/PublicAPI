@@ -12,7 +12,7 @@ const { spawnSync } = require("child_process");
 
 const { compareLayer } = require("../compare/diff");
 const { loadLayers } = require("../compare/fake-new-api");
-const { currencyNumber, describeFields, findRenames, sanitizeKey } = require("../compare/make-layer-map");
+const { currencyNumber, describeFields, findRenames, numericKeys, plainNumber, sanitizeKey } = require("../compare/make-layer-map");
 const { parseLayerMap, parseFeatureIdMap } = require("../newSystem/config");
 const { toLegacyFeatureCollection } = require("../newSystem/reshape");
 
@@ -89,7 +89,7 @@ test("a field is currency when dollar text outnumbers plain numbers, and counts 
 		])
 	);
 	assert.deepEqual([...formats], [["mostly", "currency"]]);
-	assert.deepEqual([...inexact], [["mostly", 2], ["rarely", 1]]);
+	assert.deepEqual([...inexact], [["mostly", 2], ["rarely", 2]]);
 });
 
 test("a tie between dollar text and plain numbers is currency", () => {
@@ -129,9 +129,38 @@ test("the fake move turns every amount in a price field into a number, whatever 
 		// So the comparison shows what the map cannot restore.
 		const entry = parseLayerMap(readJSON(path.join(dir, "fake", "layer-map.json"))).get(101);
 		assert.deepEqual([...entry.formats], [["most", "currency"]]);
+		// The generator's count is the comparison's: canonical "10" is in neither.
+		assert.deepEqual([...describeFields(features(old)).inexact], [["few", 2], ["most", 1]]);
 		const { collection } = toLegacyFeatureCollection(rows, entry);
 		const result = compareLayer(reply(old), { success: true, message: "ok", data: collection }, { matchKeys: [] });
 		assert.deepEqual({ ...result.valueMismatches }, { few: 2, most: 1 });
+	});
+});
+
+test("number text JavaScript cannot hold is never converted", () => {
+	const tiny = "0." + "0".repeat(323) + "1";
+	const huge = "9".repeat(400);
+	for (const text of [tiny, huge, "-" + tiny, "-" + huge]) {
+		assert.equal(plainNumber(text), null);
+		assert.equal(currencyNumber("$" + text), null);
+	}
+	assert.equal(plainNumber("0.00"), 0);
+	assert.equal(plainNumber("-2,000.50"), -2000.5);
+	assert.equal(currencyNumber("$0.00"), 0);
+	assert.deepEqual([...numericKeys(features([{ a: "1", b: "1", c: "0.00" }, { a: tiny, b: huge, c: "5" }]))], ["c"]);
+
+	withTempDir((dir) => {
+		const old = [
+			{ size: tiny, price: "$1.00", mamid: 1 },
+			{ size: "2", price: "$" + huge, mamid: 2 },
+			{ size: huge, price: tiny, mamid: 3 },
+		];
+		writeJSON(path.join(dir, "old", "101.json"), reply(old));
+		const child = run("make-fake-data.js", "--old", path.join(dir, "old"), "--out", path.join(dir, "fake"));
+		assert.equal(child.status, 0, child.stderr);
+		const rows = loadLayers(path.join(dir, "fake", "fake-api-data")).get(9001);
+		assert.deepEqual(rows.map((r) => r.attributes.size), [tiny, "2", huge]);
+		assert.deepEqual(rows.map((r) => r.attributes.price), [1, "$" + huge, tiny]);
 	});
 });
 

@@ -46,8 +46,8 @@ test("reads a full new-backend configuration", () => {
 	assert.equal(c.baseUrl, "https://api.example.test");
 	assert.equal(c.orgId, 12);
 	assert.equal(c.apiKey, FAKE_KEY);
-	assert.deepEqual(c.layerMap.get(101), { layerId: 9001, keys: null });
-	assert.deepEqual(c.layerMap.get(102), { layerId: 9002, keys: ["a", "b"] });
+	assert.deepEqual(c.layerMap.get(101), { layerId: 9001, keys: null, formats: null, rename: null });
+	assert.deepEqual(c.layerMap.get(102), { layerId: 9002, keys: ["a", "b"], formats: null, rename: null });
 	assert.equal(c.featureIdMap, null);
 	assert.equal(c.pageSize, 1000);
 	assert.equal(c.coordinateDecimals, 9);
@@ -148,7 +148,7 @@ test("reads the layer map and the feature id map from files", () => {
 			}),
 			dir
 		);
-		assert.deepEqual(c.layerMap.get(5), { layerId: 50, keys: null });
+		assert.deepEqual(c.layerMap.get(5), { layerId: 50, keys: null, formats: null, rename: null });
 		const ids = c.featureIdMap.get(5);
 		assert.equal(ids.toMamid.get(1000000000001), 31);
 		assert.equal(ids.toFeatureId.get(32), 1000000000002);
@@ -181,4 +181,49 @@ test("refuses ids that repeat once whitespace is trimmed", () => {
 		/repeats a feature id/
 	);
 	assert.equal(readNewConfig(env({ NEW_API_LAYER_MAP: '{" 5 ": 50}' })).layerMap.get(5).layerId, 50);
+});
+
+function readEntry(entry) {
+	return readNewConfig(env({ NEW_API_LAYER_MAP: JSON.stringify({ 1: entry }) })).layerMap.get(1);
+}
+
+test("reads formats and renames, keyed by the old name", () => {
+	const entry = readEntry({
+		layerId: 2,
+		keys: ["id", "price", "foo_", "foo"],
+		formats: { id: "number", price: "currency", foo_: "number" },
+		rename: { foo_: "foo", foo: "foo_2" },
+	});
+	assert.deepEqual([...entry.formats], [["id", "number"], ["price", "currency"], ["foo_", "number"]]);
+	assert.deepEqual([...entry.rename], [["foo_", "foo"], ["foo", "foo_2"]]);
+
+	// Without a key list the names cannot be checked against it.
+	assert.deepEqual([...readEntry({ layerId: 2, formats: { a: "number" } }).formats], [["a", "number"]]);
+	assert.equal(readEntry({ layerId: 2, formats: {}, rename: {} }).formats, null);
+});
+
+test("refuses a wrong format or rename, naming the layer and field but not the value", () => {
+	const keys = ["a", "b", "foo"];
+	const cases = [
+		[{ formats: { a: "secret-looking" } }, /formats for layer 1, field "a": must be one of currency, number/],
+		[{ formats: { z: "number" } }, /formats for layer 1, field "z": not in the layer's keys/],
+		[{ formats: { mamid: "number" } }, /field "mamid": this name cannot be configured/],
+		[{ formats: ["a"] }, /formats for layer 1 must be an object/],
+		[{ rename: "secret-looking" }, /rename for layer 1 must be an object/],
+		[{ rename: { a: 5 } }, /rename for layer 1, field "a": the new name must be text/],
+		[{ rename: { a: "a" } }, /field "a": the new name is the same/],
+		[{ rename: { a: "mamid" } }, /field "a": the new name is reserved/],
+		[{ rename: { a: "mam_area" } }, /field "a": the new name is reserved/],
+		[{ rename: { z: "y" } }, /field "z": not in the layer's keys/],
+		[{ rename: { a: "x", b: "x" } }, /field "b": another field already takes the same new name/],
+		[{ rename: { a: "foo" } }, /field "a": the new name is also an old field/],
+		[{ renames: { a: "x" } }, /entry for 1 has an unknown setting "renames"/],
+	];
+	for (const [extra, message] of cases) {
+		assert.throws(
+			() => readEntry(Object.assign({ layerId: 2, keys }, extra)),
+			(e) => e instanceof ConfigError && message.test(e.message) && !e.message.includes("secret-looking"),
+			JSON.stringify(extra)
+		);
+	}
 });

@@ -10,22 +10,25 @@
 //     out (the harder case for the reshaper);
 //   - number-like text becomes a JSON number on keys whose every value is a
 //     plain number (the migration's number/currency conversion and its
-//     "infer number where safe" for text columns);
+//     "infer number where safe" for text columns), and price text
+//     ("$1,234.00") becomes one wherever it parses;
+//   - field names are normalized (`foo_` -> `foo`, `foo__2` -> `foo_2`), with a
+//     numeric suffix when two fields land on one name;
 //   - geometry is 2D GeoJSON at full precision (a tiny offset is added below
 //     the legacy 9-decimal precision, so rounding is exercised);
 //   - the search inlines `mam_*` intrinsics into attributes.
 //
-// It also writes the layer map (old -> new id, with the old reply's key
-// order) and the old-to-new feature id map, in the formats the Lambda reads.
-// With --keys-only and --layer-map-in, it only captures the key lists from
-// real old replies into a layer map, for use against a real API.
+// It also writes the layer map (new id, key order, formats and renames) and the
+// old-to-new feature id map, in the formats the Lambda reads. For a layer map
+// to use against a real API, see make-layer-map.js.
 //
 //   node compare/make-fake-data.js --old <dir of old replies> --out <dir>
-//        [--first-layer-id 9001] [--layers 101,102] [--currency]
-//   node compare/make-fake-data.js --old <dir> --keys-only --layer-map-in <file> --out <dir>
+//        [--first-layer-id 9001] [--layers 101,102]
 
 const fs = require("fs");
 const path = require("path");
+
+const { CORE_COLUMNS, currencyNumber, describeFields, keyOrder, sanitizeKey } = require("./make-layer-map");
 
 function arg(name, fallback) {
 	const i = process.argv.indexOf(name);
@@ -33,16 +36,6 @@ function arg(name, fallback) {
 }
 
 const NUMBER = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
-// --currency: also treat "$1,234.00"-style text as a number/currency value,
-// as the migration's MAM-1060 conversion does for number and currency
-// definitions (strip "$", "," and spaces; the JSON number keeps no trailing
-// zeros once parsed).
-const CURRENCY = /^\s*\$?\s*-?[0-9][0-9,]*(\.[0-9]+)?\s*$/;
-const currency = process.argv.includes("--currency");
-
-function toNumber(v) {
-	return Number(currency ? v.replace(/[$,\s]/g, "") : v);
-}
 
 function numericKeys(features) {
 	const candidates = new Map();
@@ -52,8 +45,7 @@ function numericKeys(features) {
 			if (!candidates.has(k)) candidates.set(k, true);
 			if (v === null) continue;
 			if (typeof v === "number") continue;
-			const pattern = currency ? CURRENCY : NUMBER;
-			if (typeof v !== "string" || !pattern.test(v) || (v.length > 1 && v.startsWith("0") && !v.startsWith("0."))) {
+			if (typeof v !== "string" || !NUMBER.test(v)) {
 				candidates.set(k, false);
 			}
 		}
@@ -74,20 +66,25 @@ function intrinsics(geometry) {
 	return {};
 }
 
-function keyOrder(features) {
-	const order = [];
-	const seen = new Set();
-	for (const f of features) {
-		for (const k of Object.keys(f.properties || {})) {
-			if (k === "mamid" || seen.has(k)) continue;
-			seen.add(k);
-			order.push(k);
-		}
+// The attribute name the migration gives each field, in key order: its
+// normalized name, with a suffix while an earlier field holds that one.
+function newNames(keys) {
+	const names = new Map();
+	const used = new Set();
+	for (const key of keys) {
+		let name = CORE_COLUMNS.includes(key) ? key : sanitizeKey(key);
+		if (name === null) continue; // no usable character: the migration drops it
+		for (let n = 2; used.has(name); n += 1) name += "_" + n;
+		used.add(name);
+		names.set(key, name);
 	}
-	return order;
+	return names;
 }
 
 function main() {
+	if (process.argv.includes("--keys-only")) {
+		throw new Error("--keys-only is now compare/make-layer-map.js");
+	}
 	const oldDir = path.resolve(arg("--old"));
 	const outDir = path.resolve(arg("--out"));
 	const only = arg("--layers", null);
@@ -99,21 +96,6 @@ function main() {
 		.sort((a, b) => a - b);
 
 	fs.mkdirSync(outDir, { recursive: true });
-
-	if (process.argv.includes("--keys-only")) {
-		const inMap = JSON.parse(fs.readFileSync(path.resolve(arg("--layer-map-in")), "utf8"));
-		const out = {};
-		for (const oldId of files) {
-			const entry = inMap[oldId];
-			if (entry == null) continue;
-			const layerId = typeof entry === "object" ? entry.layerId : entry;
-			const reply = JSON.parse(fs.readFileSync(path.join(oldDir, oldId + ".json"), "utf8"));
-			out[oldId] = { layerId: Number(layerId), keys: keyOrder(reply.data.features) };
-		}
-		fs.writeFileSync(path.join(outDir, "layer-map.json"), JSON.stringify(out, null, 2));
-		console.log("wrote " + path.join(outDir, "layer-map.json"));
-		return;
-	}
 
 	const dataDir = path.join(outDir, "fake-api-data");
 	fs.mkdirSync(dataDir, { recursive: true });
@@ -127,15 +109,29 @@ function main() {
 		const features = reply.data.features.slice().sort((a, b) => a.properties.mamid - b.properties.mamid);
 		const numeric = numericKeys(features);
 		const newLayerId = nextLayerId++;
-		layerMap[oldId] = { layerId: newLayerId, keys: keyOrder(reply.data.features) };
+		const keys = keyOrder(reply.data.features);
+		const formats = describeFields(features).formats;
+		const names = newNames(keys);
+		const renamed = [...names].filter(([oldName, newName]) => oldName !== newName);
+		layerMap[oldId] = {
+			layerId: newLayerId,
+			keys: keys,
+			formats: Object.fromEntries(formats),
+			rename: Object.fromEntries(renamed),
+		};
 		idMap[oldId] = {};
 		const rows = features.map((f) => {
 			const featureId = nextFeatureId++;
 			idMap[oldId][featureId] = f.properties.mamid;
 			const attributes = {};
 			for (const [k, v] of Object.entries(f.properties)) {
-				if (k === "mamid" || v === null) continue;
-				attributes[k] = numeric.has(k) && typeof v === "string" ? toNumber(v) : v;
+				if (v === null || !names.has(k)) continue;
+				let value = v;
+				if (typeof v === "string") {
+					if (numeric.has(k)) value = Number(v);
+					else if (formats.get(k) === "currency" && currencyNumber(v) !== null) value = currencyNumber(v);
+				}
+				attributes[names.get(k)] = value;
 			}
 			Object.assign(attributes, intrinsics(f.geometry));
 			return {
@@ -157,7 +153,7 @@ function main() {
 			};
 		});
 		fs.writeFileSync(path.join(dataDir, newLayerId + ".json"), JSON.stringify(rows));
-		console.log("layer " + oldId + " -> " + newLayerId + ": " + rows.length + " features, " + numeric.size + " keys made numeric");
+		console.log("layer " + oldId + " -> " + newLayerId + ": " + rows.length + " features, " + numeric.size + " keys made numeric, " + formats.size + " with a format, " + renamed.length + " renamed");
 	}
 	fs.writeFileSync(path.join(outDir, "layer-map.json"), JSON.stringify(layerMap, null, 2));
 	fs.writeFileSync(path.join(outDir, "feature-id-map.json"), JSON.stringify(idMap));

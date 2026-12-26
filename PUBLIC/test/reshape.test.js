@@ -3,7 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { toLegacyFeatureCollection, roundCoordinates } = require("../newSystem/reshape");
+const { toLegacyFeatureCollection, roundCoordinates, formatCurrency } = require("../newSystem/reshape");
 
 function row(featureId, attributes, geometry, extra) {
 	return Object.assign(
@@ -161,4 +161,103 @@ test("treats __proto__ and constructor as ordinary attribute names", () => {
 			'{"a":"2","constructor":null,"__proto__":null,"mamid":2}',
 		]
 	);
+});
+
+function properties(rows, options) {
+	return toLegacyFeatureCollection(rows, options).collection.features.map((f) => f.properties);
+}
+
+test("currency: dollars, thousands and two decimals, minus before the dollar sign", () => {
+	for (const [number, text] of [
+		[1234, "$1,234.00"],
+		[0, "$0.00"],
+		[-0, "$0.00"],
+		[12.5, "$12.50"],
+		[999.99, "$999.99"],
+		[1234567, "$1,234,567.00"],
+		[-5, "-$5.00"],
+		[-1234.5, "-$1,234.50"],
+	]) {
+		assert.equal(formatCurrency(number), text);
+	}
+	assert.equal(formatCurrency(1.005), null);
+	assert.equal(formatCurrency(1e21), null);
+});
+
+test("a currency field keeps null and values that are not amounts as they are", () => {
+	const values = [1234, null, undefined, "TBD", "", "$1,234", "55", 1.005, true];
+	const rows = values.map((v, i) => row(i + 1, v === undefined ? {} : { price: v, other: 1234 }));
+	const out = properties(rows, { keys: ["price", "other"], formats: new Map([["price", "currency"]]) });
+	assert.deepEqual(
+		out.map((p) => p.price),
+		["$1,234.00", null, null, "TBD", "", "$1,234", "55", "1.005", "true"]
+	);
+	// Undeclared fields are plain text, as before.
+	assert.equal(out[0].other, "1234");
+});
+
+test("a number field stays a JSON number; what is not a number is unchanged", () => {
+	const values = [12, 0.5, "12", "-1.25", null, "007", "n/a", "", "9007199254740993"];
+	const out = properties(values.map((v, i) => row(i + 1, { n: v })), {
+		keys: ["n"],
+		formats: new Map([["n", "number"]]),
+	});
+	assert.deepEqual(
+		out.map((p) => p.n),
+		[12, 0.5, 12, -1.25, null, "007", "n/a", "", "9007199254740993"]
+	);
+});
+
+test("a renamed field is output under its old name and place, formatted, once", () => {
+	const options = {
+		keys: ["a", "foo_", "b", "bar__2"],
+		formats: new Map([["foo_", "currency"]]),
+		rename: new Map([["foo_", "foo"], ["bar__2", "bar_2"]]),
+	};
+	const rows = [row(1, { b: "2", foo: 1500, bar_2: "x", a: "1" }), row(2, { a: "3", foo_: null })];
+	const { collection, stats } = toLegacyFeatureCollection(rows, options);
+	assert.deepEqual(
+		collection.features.map((f) => JSON.stringify(f.properties)),
+		[
+			'{"a":"1","foo_":"$1,500.00","b":"2","bar__2":"x","mamid":1}',
+			'{"a":"3","foo_":null,"b":null,"bar__2":null,"mamid":2}',
+		]
+	);
+	assert.deepEqual(stats.extraKeys, []);
+	assert.deepEqual(stats.renamesDropped, []);
+	// Without a key list too.
+	assert.deepEqual(properties([row(1, { foo: "x" })], { rename: options.rename }), [{ foo_: "x", mamid: 1 }]);
+});
+
+test("a blank old name never hides the renamed value, whichever comes first", () => {
+	const options = { keys: ["foo_"], rename: new Map([["foo_", "foo"]]) };
+	for (const attributes of [{ foo_: null, foo: "x" }, { foo: "x", foo_: null }]) {
+		assert.deepEqual(properties([row(1, attributes)], options), [{ foo_: "x", mamid: 1 }]);
+	}
+});
+
+test("when the old and new names both hold values, each keeps its own and it is reported", () => {
+	const { collection, stats } = toLegacyFeatureCollection(
+		[row(1, { foo_: "old", foo: "new" }), row(2, { foo: "only new" })],
+		{ keys: ["foo_", "a"], rename: new Map([["foo_", "foo"]]) }
+	);
+	assert.deepEqual(
+		collection.features.map((f) => f.properties),
+		[
+			{ foo_: "old", a: null, foo: "new", mamid: 1 },
+			{ foo_: null, a: null, foo: "only new", mamid: 2 },
+		]
+	);
+	assert.deepEqual(stats.renamesDropped, ["foo_"]);
+	assert.deepEqual(stats.extraKeys, ["foo"]);
+});
+
+test("follows a chain of renames, and loses nothing when it does not hold", () => {
+	const options = { keys: ["foo_", "foo"], rename: new Map([["foo_", "foo"], ["foo", "foo_2"]]) };
+	assert.deepEqual(properties([row(1, { foo: "1", foo_2: "2" })], options), [
+		{ foo_: "1", foo: "2", mamid: 1 },
+	]);
+	assert.deepEqual(properties([row(1, { foo_: "0", foo: "1", foo_2: "2" })], options), [
+		{ foo_: "0", foo: "1", foo_2: "2", mamid: 1 },
+	]);
 });

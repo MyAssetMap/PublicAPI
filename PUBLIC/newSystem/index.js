@@ -52,6 +52,8 @@ function resolveLayer(config, oldLayerID) {
 		oldId: oldId,
 		layerId: entry.layerId,
 		keys: entry.keys,
+		formats: entry.formats,
+		rename: entry.rename,
 		idMap: config.featureIdMap ? config.featureIdMap.get(oldId) || null : null,
 	};
 }
@@ -71,6 +73,8 @@ function searchOptions(config, layer) {
 function reshape(config, layer, rows) {
 	const result = toLegacyFeatureCollection(rows, {
 		keys: layer.keys,
+		formats: layer.formats,
+		rename: layer.rename,
 		idMap: layer.idMap,
 		coordinateDecimals: config.coordinateDecimals,
 		stringifyValues: config.stringifyValues,
@@ -81,6 +85,9 @@ function reshape(config, layer, rows) {
 			JSON.stringify(result.stats.mamidFrom) +
 			(result.stats.extraKeys.length
 				? ", " + result.stats.extraKeys.length + " keys outside the key list"
+				: "") +
+			(result.stats.renamesDropped.length
+				? ", " + result.stats.renamesDropped.length + " renames not applied (old name still in use)"
 				: "")
 	);
 	return result.collection;

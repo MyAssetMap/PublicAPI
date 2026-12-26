@@ -230,6 +230,37 @@ test("getJSONByFeatureID returns each feature exactly as the listing does", asyn
 	});
 });
 
+test("formats and renames reach the listing, the single feature and the JSON text", async () => {
+	const rows = [
+		feature(1000000000001, { price: 1234.5, frontage: 60, foo: "a" }),
+		feature(1000000000002, { price: "TBD", frontage: 60.25 }),
+	];
+	await withServer({ layers: new Map([[NEW_LAYER, rows]]) }, async (url) => {
+		setEnv(url, {
+			NEW_API_LAYER_MAP: JSON.stringify({
+				[OLD_LAYER]: {
+					layerId: NEW_LAYER,
+					keys: ["foo_", "price", "frontage"],
+					formats: { price: "currency", frontage: "number" },
+					rename: { foo_: "foo" },
+				},
+			}),
+		});
+		const listed = (await call("getJSONByLayerID", OLD_LAYER)).result.features;
+		assert.deepEqual(
+			listed.map((f) => JSON.stringify(f.properties)),
+			[
+				'{"foo_":"a","price":"$1,234.50","frontage":60,"mamid":1000000000001}',
+				'{"foo_":null,"price":"TBD","frontage":60.25,"mamid":1000000000002}',
+			]
+		);
+		for (const f of listed) {
+			const { result } = await call("getJSONByFeatureID", OLD_LAYER, f.properties.mamid);
+			assert.deepEqual(result.features, [f]);
+		}
+	});
+});
+
 const BYPASS_HEADER = "x-vercel-protection-bypass";
 const BYPASS = "fake-bypass-for-tests";
 

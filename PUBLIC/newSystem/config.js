@@ -14,6 +14,8 @@
 const fs = require("fs");
 const path = require("path");
 
+const { FORMATS, INTRINSIC_KEYS, MAMID } = require("./reshape");
+
 const BACKEND_OLD = "old";
 const BACKEND_NEW = "new";
 
@@ -122,10 +124,78 @@ function optionalSecret(env, inlineName, fileName, baseDir) {
 	return value;
 }
 
+const LAYER_ENTRY_KEYS = ["layerId", "keys", "formats", "rename"];
+
+// An optional { <field name>: <string> } object of a layer map entry, as a Map
+// (so "__proto__" is an ordinary name). Every field is an old reply name, so
+// it must be in the layer's key list when there is one.
+function parseFieldMap(raw, what, keys) {
+	if (raw == null) return null;
+	if (typeof raw !== "object" || Array.isArray(raw)) {
+		throw new ConfigError(what + " must be an object keyed by field name.");
+	}
+	const map = new Map();
+	for (const field of Object.keys(raw)) {
+		const label = what + ", field " + JSON.stringify(field);
+		if (field === "" || field === MAMID) {
+			throw new ConfigError(label + ": this name cannot be configured.");
+		}
+		if (keys && !keys.includes(field)) {
+			throw new ConfigError(label + ": not in the layer's keys (use the old reply's name).");
+		}
+		map.set(field, raw[field]);
+	}
+	return map.size === 0 ? null : map;
+}
+
+function parseFormats(raw, oldLayerId, keys) {
+	const what = "formats for layer " + oldLayerId;
+	const formats = parseFieldMap(raw, what, keys);
+	for (const [field, format] of formats || []) {
+		if (!FORMATS.includes(format)) {
+			throw new ConfigError(
+				what + ", field " + JSON.stringify(field) + ": must be one of " + FORMATS.join(", ") + "."
+			);
+		}
+	}
+	return formats;
+}
+
+// Old name -> new attribute name. Each attribute may fill one old field only,
+// so a target that is also an old field must itself be renamed elsewhere.
+function parseRename(raw, oldLayerId, keys) {
+	const what = "rename for layer " + oldLayerId;
+	const rename = parseFieldMap(raw, what, keys);
+	const targets = new Set();
+	for (const [field, target] of rename || []) {
+		const label = what + ", field " + JSON.stringify(field);
+		if (typeof target !== "string" || target === "") {
+			throw new ConfigError(label + ": the new name must be text.");
+		}
+		if (target === field) {
+			throw new ConfigError(label + ": the new name is the same as the old one.");
+		}
+		if (target === MAMID || INTRINSIC_KEYS.has(target)) {
+			throw new ConfigError(label + ": the new name is reserved.");
+		}
+		if (targets.has(target)) {
+			throw new ConfigError(label + ": another field already takes the same new name.");
+		}
+		if (keys && keys.includes(target) && !rename.has(target)) {
+			throw new ConfigError(label + ": the new name is also an old field, which would lose its value.");
+		}
+		targets.add(target);
+	}
+	return rename;
+}
+
 // Layer map: old layer id -> new layer id, optionally with the old reply's
-// property keys in order.
+// property keys in order, the fields that were not plain text, and the fields
+// the move renamed. `formats` and `rename` are keyed by the OLD name.
 //   { "101": 9001 }
-//   { "101": { "layerId": 9001, "keys": ["id", "lot", ...] } }
+//   { "101": { "layerId": 9001, "keys": ["id", "lot", "price", "foo_"],
+//              "formats": { "id": "number", "price": "currency" },
+//              "rename": { "foo_": "foo" } } }
 function parseLayerMap(raw) {
 	if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
 		throw new ConfigError(
@@ -141,9 +211,17 @@ function parseLayerMap(raw) {
 		}
 		let layerId;
 		let keys = null;
+		let formats = null;
+		let rename = null;
 		if (typeof entry === "number" || typeof entry === "string") {
 			layerId = positiveInt(entry, "Layer map value for " + oldLayerId);
 		} else if (entry && typeof entry === "object") {
+			const unknown = Object.keys(entry).find((k) => !LAYER_ENTRY_KEYS.includes(k));
+			if (unknown !== undefined) {
+				throw new ConfigError(
+					"Layer map entry for " + oldLayerId + " has an unknown setting " + JSON.stringify(unknown) + "."
+				);
+			}
 			layerId = positiveInt(entry.layerId, "layerId for " + oldLayerId);
 			if (entry.keys != null) {
 				if (
@@ -156,10 +234,12 @@ function parseLayerMap(raw) {
 				}
 				keys = entry.keys.slice();
 			}
+			formats = parseFormats(entry.formats, oldLayerId, keys);
+			rename = parseRename(entry.rename, oldLayerId, keys);
 		} else {
 			throw new ConfigError("Layer map entry for " + oldLayerId + " is invalid.");
 		}
-		map.set(oldLayerId, { layerId: layerId, keys: keys });
+		map.set(oldLayerId, { layerId: layerId, keys: keys, formats: formats, rename: rename });
 	}
 	if (map.size === 0) {
 		throw new ConfigError("The layer map is empty.");

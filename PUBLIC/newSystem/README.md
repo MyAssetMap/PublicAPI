@@ -19,12 +19,12 @@ is in the repo, and none is ever logged.
 | `NEW_API_ORG_ID` | new | The local organization id that owns the layers. |
 | `NEW_API_KEY` | new | The organization's API key (`mamk_…`), sent as `Authorization: Bearer`. |
 | `NEW_API_VERCEL_BYPASS_SECRET` or `NEW_API_VERCEL_BYPASS_SECRET_FILE` | no | **UAT testing only; must stay unset in production.** Vercel's Protection Bypass for Automation secret, sent as `x-vercel-protection-bypass` on every new-API request so UAT's Deployment Protection lets them through. Unset, the header is not sent. The inline value wins; a file path is relative to the bundle root. |
-| `NEW_API_LAYER_MAP` or `NEW_API_LAYER_MAP_FILE` | new | Old layer id → new layer id, optionally with the old reply's property keys in order (below). A file path is relative to the bundle root. |
+| `NEW_API_LAYER_MAP` or `NEW_API_LAYER_MAP_FILE` | new | Old layer id → new layer id, optionally with the old reply's property keys in order, field formats and renames (below). A file path is relative to the bundle root. |
 | `NEW_API_FEATURE_ID_MAP` or `NEW_API_FEATURE_ID_MAP_FILE` | no | Old-to-new feature id list from the move (below). |
 | `NEW_API_PAGE_SIZE` | no | Search page size, 1-1000 (default 1000). |
 | `NEW_API_TIMEOUT_MS` | no | Per-request timeout (default 20000). The Lambda's own timeout must be larger. |
 | `NEW_API_COORD_DECIMALS` | no | Coordinate decimals (default 9, as the legacy tile server sent). |
-| `NEW_API_STRINGIFY_VALUES` | no | Turn typed values back into text (default true; the legacy reply's values were all text). |
+| `NEW_API_STRINGIFY_VALUES` | no | Turn typed values back into text (default true; most legacy columns were text). A field with a format in the layer map follows that format either way. |
 
 Layer map (Lambda environment variables are capped at 4 KB in total, so the
 key lists belong in the file):
@@ -32,12 +32,42 @@ key lists belong in the file):
 ```json
 {
   "101": 9001,
-  "102": { "layerId": 9002, "keys": ["id", "lot", "block", "status"] }
+  "102": {
+    "layerId": 9002,
+    "keys": ["id", "lot", "price", "frontage", "foo_"],
+    "formats": { "id": "number", "price": "currency", "frontage": "number" },
+    "rename": { "foo_": "foo" }
+  }
 }
 ```
 
-`compare/make-fake-data.js --keys-only` writes this file, key lists
-included, from saved old replies and a plain old → new id map.
+An entry is a new layer id, or an object with `layerId` and any of:
+
+- `keys`: the old reply's fields, in order.
+- `formats`: fields whose old value was not the plain text of the new one. Set
+  per layer, because one field name can be text in one layer and a number in
+  another. `null` stays `null`, and a value that does not fit the format is
+  handled as if there were none.
+  - `currency`: a number becomes `$1,234.00` (negative: `-$1,234.00`). Text such
+    as `TBD` is unchanged. A number with more than two decimals is not rounded;
+    it stays plain (`1.005`).
+  - `number`: stays a JSON number, for old integer, bigint and double columns.
+    Number text (`"60"`) becomes one too.
+- `rename`: old field name → new attribute name, for names the move changed
+  (`foo_` → `foo`, `foo__2` → `foo_2`). The value is output under the old name, in
+  the old place, and not under the new one.
+
+`formats` and `rename` are keyed by the **old** name, which must be in `keys`
+when `keys` is given. The new name of a rename can't also be an old field of the
+layer, unless that field is renamed too. If the API returns values under both
+the old and the new name, they are two separate fields: that rename is not
+applied, both are output, and the log counts it.
+
+A wrong entry stops the new path with "The layer service is not configured.";
+the log names the layer and field.
+
+`compare/make-layer-map.js` generates this file from saved replies (see
+`compare/README.md`). It holds a customer's field names, so never commit it.
 
 Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
 
@@ -63,7 +93,9 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
    - the search's `mam_*` intrinsics are removed;
    - every feature carries every key (the layer map's key list, then any
      other key seen), blanks as `null`;
-   - values are text again (`123456` → `"123456"`);
+   - renamed fields go back to their old names;
+   - values are text again (`123456` → `"123456"`), except the layer map's
+     `currency` and `number` fields;
    - `mamid` is last: the old `mamid` from the id map, else a `mamid`
      attribute if the move kept one, else the new `feature_id` (stable int64);
    - coordinates are rounded to 9 decimals.
@@ -77,6 +109,19 @@ The new path loads none of the legacy database, S3, Cognito or Stripe
 modules. Errors reach the caller as fixed messages; the log gets the HTTP
 status and error code only, never a key, URL or reply body. Redirects are
 not followed, so the key and the Vercel secret never reach another host.
+
+## Known differences from the old reply
+
+These are accepted:
+
+- **Whole-dollar prices.** Old text `$1,234` comes back as `$1,234.00`: the new
+  API has the number 1234 for both. Likewise a plain `1234` in a field that
+  mostly held `$` text.
+- **Polygons.** An old `Polygon` feature comes back as a `MultiPolygon` with one
+  part. The old replies already mixed both types.
+- **Empty text.** An old empty string comes back as `null`.
+- **Feature order** is by `feature_id`; it was table order.
+- **`mamid`** is the new `feature_id` unless the feature id map is supplied.
 
 ## Tests
 

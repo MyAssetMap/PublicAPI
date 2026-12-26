@@ -43,7 +43,8 @@ compare/make-offline-bundle.sh /tmp/pub/deployed.zip /tmp/pub/bundle
 
 # 3. Fake new-API data from saved old replies (/tmp/pub/old/<layer>.json),
 #    simulating the move: new int64 ids, mamid dropped, nulls left out,
-#    numbers typed, mam_* intrinsics. --currency also turns "$1,234.00" into numbers.
+#    numbers and "$1,234.00" prices typed, field names normalized, mam_*
+#    intrinsics. Its layer map carries the formats and renames that undo this.
 node compare/make-fake-data.js --old /tmp/pub/old --out /tmp/pub/fake
 
 # 4. Start the fake (prints its URL) and run the comparison
@@ -56,6 +57,34 @@ kill %1
 In the offline bundle, the old path is `compare/offline-stubs/tools/tiles.js`
 reading `OLD_SNAPSHOT_DIR`, so `handler` mode exercises `index.js` on both
 backends.
+
+## Generating the layer map
+
+`make-layer-map.js` writes the map the Lambda reads (format in
+`newSystem/README.md`) from saved replies and an old → new layer id map:
+
+```bash
+# /tmp/pub/ids.json: { "101": 9001, "102": 9002 }
+# /tmp/pub/old/<old layer id>.json: saved old replies
+# /tmp/pub/new/<old layer id>.json: optional, replies of the new path run with a
+#   map that has no renames yet (a run's <outDir>/<timestamp>/new folder)
+node compare/make-layer-map.js --old /tmp/pub/old --layer-map-in /tmp/pub/ids.json \
+  --new /tmp/pub/new --out /tmp/pub/map        # writes /tmp/pub/map/layer-map.json
+```
+
+- **Keys:** the old reply's order.
+- **`number`:** every value of the field is a JSON number.
+- **`currency`:** more values are `$` text than plain numbers. The script prints
+  how many amounts will still be written differently.
+- **Renames:** the old name has no value in the new reply, and its normalized name
+  is there as an extra field. Without `--new` the likely renames are only printed.
+  When several old fields normalize to one name (`foo` and `foo_`), the script
+  can't tell which got the suffix: it prints them, and you add `rename` by hand.
+  Renames already in `--layer-map-in` are kept.
+
+It prints field names and counts, never values. The default `--out` is
+`compare/out/` (untracked). The map holds a customer's field names: never commit
+it.
 
 ## Against UAT
 

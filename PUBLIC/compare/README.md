@@ -19,8 +19,31 @@ What it compares, per layer:
   (tolerance 1e-9 by default);
 - feature order.
 
+With `checks` in the config it also gives each layer a PASS or FAIL, for a
+caller that stores what it reads and finds it again by the layer's own `id`
+attribute (`checks.js`):
+
+- `idKey` (default `id`): every old id is still there, and no id is blank (0
+  counts as blank), repeated or not a whole number;
+- `mamid`: unchanged on matched features, unique, at most 2147483647. This
+  needs the feature id map;
+- `requiredKeys`: names the caller reads are still sent (one that is in neither
+  reply is only noted);
+- `requiredKeys` and `unchangedKeys` (every old field when neither is given): a
+  field that was never null is still never null. Empty text that became `null`
+  fails here;
+- shapes: none newly null, in several parts or of another type. A `Polygon`
+  that became a one-part `MultiPolygon` passes;
+- `unchangedKeys`: the text of dates and statuses is the same; blank text and
+  `null` count as equal.
+
+Layers in `retired` are asked of the new source only, and must answer success
+with an empty list. The field names a customer's caller reads belong in the
+untracked local config, not in the repo.
+
 Verdicts: `SAME`, `SAME except …` (mamid, property order, feature order) or
-`DIFFERS`. The exit code is 1 if any layer differs or failed.
+`DIFFERS`. The exit code is 1 if any layer differs, failed or did not pass its
+checks.
 
 ## Sources
 

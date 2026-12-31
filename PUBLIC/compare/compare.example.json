@@ -1,12 +1,18 @@
 {
   "note": "Copy to compare/compare.local.json (untracked). No secrets here: keys are named by environment variable. Use absolute paths.",
   "layers": [101, 102],
+  "retired": [103],
   "mapID": 1,
   "outDir": "compare/out",
   "keepReplies": true,
   "matchKeys": ["id", "mamid"],
   "redact": "homeowner|email|phone|owner_name|^name$",
   "tolerance": 1e-9,
+  "checks": {
+    "idKey": "id",
+    "requiredKeys": ["id", "lot", "price", "status"],
+    "unchangedKeys": ["status", "start_date"]
+  },
   "old": {
     "mode": "handler",
     "bundle": "/abs/path/to/offline-bundle",

@@ -16,6 +16,9 @@
 //   lambda   `aws lambda invoke` a function by name (e.g. the temporary
 //            UAT test function), with the key from `keyEnv`.
 //
+// `checks` in the config adds pass/fail checks (see checks.js). Layers in
+// `retired` are only checked for a successful empty reply from the new source.
+//
 // Output: <outDir>/<timestamp>/{old,new}/<layer>.json, report.md, report.json.
 
 const fs = require("fs");
@@ -24,6 +27,7 @@ const path = require("path");
 const https = require("https");
 const { execFileSync } = require("child_process");
 
+const { checkLayer, checkRetired, renderChecks } = require("./checks");
 const { compareLayer, renderReport } = require("./diff");
 const readJSON = require("./read-json");
 
@@ -187,6 +191,8 @@ async function main() {
 	const configPath = path.resolve(arg("--config", path.join(__dirname, "compare.local.json")));
 	const config = readJSON(configPath);
 	const layers = config.layers.map(Number);
+	const retired = (config.retired || []).map(Number);
+	const all = layers.concat(retired.filter((layer) => !layers.includes(layer)));
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const runDir = path.resolve(ROOT, config.outDir || "compare/out", stamp);
 	const oldDir = path.join(runDir, "old");
@@ -195,16 +201,23 @@ async function main() {
 	let results;
 	try {
 		await fetchSource(config.old, layers, config.mapID, oldDir);
-		await fetchSource(config.new, layers, config.mapID, newDir);
+		await fetchSource(config.new, all, config.mapID, newDir);
 
 		const options = {
 			matchKeys: config.matchKeys,
 			redact: config.redact ? new RegExp(config.redact, "i") : undefined,
 			tolerance: config.tolerance,
 		};
-		results = layers.map((layer) => {
+		results = all.map((layer) => {
 			try {
-				return { layer: layer, result: compareLayer(readReply(oldDir, layer), readReply(newDir, layer), options) };
+				if (retired.includes(layer)) return { layer: layer, checks: checkRetired(readReply(newDir, layer)) };
+				const oldReply = readReply(oldDir, layer);
+				const newReply = readReply(newDir, layer);
+				return {
+					layer: layer,
+					result: compareLayer(oldReply, newReply, options),
+					checks: config.checks ? checkLayer(oldReply, newReply, config.checks) : undefined,
+				};
 			} catch (e) {
 				return { layer: layer, error: e.message };
 			}
@@ -216,7 +229,9 @@ async function main() {
 			newSource: describe(config.new),
 			note: config.note,
 		};
-		fs.writeFileSync(path.join(runDir, "report.md"), renderReport(results, meta));
+		const compared = results.filter((r) => r.result || r.error);
+		const checked = config.checks || retired.length ? renderChecks(results) : "";
+		fs.writeFileSync(path.join(runDir, "report.md"), renderReport(compared, meta) + checked);
 		fs.writeFileSync(path.join(runDir, "report.json"), JSON.stringify({ meta: meta, results: results }, null, 2));
 	} finally {
 		// Replies hold customer data: remove them even when a fetch failed.
@@ -227,10 +242,14 @@ async function main() {
 	}
 
 	for (const r of results) {
-		console.log("layer " + r.layer + ": " + (r.error ? "ERROR " + r.error : r.result.verdict));
+		const verdict = r.error ? "ERROR " + r.error : r.result ? r.result.verdict : "retired";
+		const checks = r.checks ? ", checks " + (r.checks.passed ? "PASS" : "FAIL (" + r.checks.failed.length + ")") : "";
+		console.log("layer " + r.layer + ": " + verdict + checks);
 	}
 	console.log("report: " + path.join(runDir, "report.md"));
-	const bad = results.filter((r) => r.error || r.result.verdict === "DIFFERS").length;
+	const bad = results.filter(
+		(r) => r.error || (r.result && r.result.verdict === "DIFFERS") || (r.checks && !r.checks.passed)
+	).length;
 	return bad ? 1 : 0;
 }
 

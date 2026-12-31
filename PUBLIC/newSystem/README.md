@@ -90,6 +90,12 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
 Each `mamid` must be a whole number below 1,000,000,000. Old ones are serials
 that start at 1 in each layer; the numbers above are kept for new features.
 
+The map is required before switching a caller that has stored old `mamid`s. It
+must cover every moved feature of each mapped layer: one that is not in it is
+taken for a new feature and gets a new number. That is not an error; the log
+only counts it. The comparison shows it as "`mamid` changed"
+(`compare/README.md`).
+
 ## What the new path does
 
 1. Checks the caller's key exactly as before (`tools/config.js`).
@@ -111,13 +117,14 @@ that start at 1 in each layer; the numbers above are kept for new features.
    - renamed fields go back to their old names;
    - values are text again (`123456` → `"123456"`), except the layer map's
      `currency` and `number` fields;
-   - `mamid` is last: the old `mamid` from the id map, else a `mamid`
-     attribute if the move kept one and no other feature has that number, else
+   - `mamid` is last: the old `mamid` from the id map, else
      `1000000000 + (feature_id - 1000000000000)`. The new API issues feature
      ids from 1000000000000 up and never reuses or changes one, so that number
      is stable, unique, above every old `mamid` and fits a signed 32-bit
      column. It runs out after 1,147,483,648 feature ids across the whole new
-     system; from there the layer is an error, never a cut-off number;
+     system; from there the layer is an error, never a cut-off number. A `mamid`
+     attribute on the feature is never used or output: it can repeat within a
+     layer, while the id map gives each feature its own number;
    - coordinates are rounded to 9 decimals.
 5. `featureID` requests take a `mamid` the listing returned. The layer is read
    as above and that one feature is returned from it, so it has the same keys
@@ -141,7 +148,7 @@ These are accepted:
   part. The old replies already mixed both types.
 - **Empty text.** An old empty string comes back as `null`.
 - **Feature order** is by `feature_id`; it was table order.
-- **`mamid`** is a new number unless the feature id map is supplied.
+- **`mamid`** is a new number for a feature the id map does not have.
 
 The layer's own `id` attribute is ordinary data: it is passed through and never
 made up. A feature drawn in the new system has none until someone fills it in.

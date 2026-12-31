@@ -11,6 +11,7 @@ const {
 	roundCoordinates,
 	formatCurrency,
 } = require("../newSystem/reshape");
+const { parseFeatureIdMap } = require("../newSystem/config");
 
 function row(featureId, attributes, geometry, extra) {
 	return Object.assign(
@@ -102,23 +103,22 @@ test("can leave values typed when stringifying is off", () => {
 	assert.equal(collection.features[0].properties.n, 5);
 });
 
-test("mamid comes from the id map, then a mamid attribute, then the feature_id", () => {
+test("mamid comes from the id map, else from the feature_id, never from an attribute", () => {
 	const idMap = { toMamid: new Map([[1000000000001, 31]]) };
 	const { collection, stats } = toLegacyFeatureCollection(
 		[
-			row(1000000000001, { a: "1" }),
-			row(1000000000002, { a: "2", mamid: "17" }),
+			row(1000000000001, { a: "1", mamid: 18 }),
+			row(1000000000002, { mamid: "17", a: "2" }),
 			row(1000000000003, { a: "3" }),
 		],
-		{ idMap: idMap }
+		{ idMap: idMap, keys: ["mamid", "a"] }
 	);
+	// The attribute is not output beside the number, in its place, or earlier.
 	assert.deepEqual(
-		collection.features.map((f) => f.properties.mamid),
-		[31, 17, 1000000003]
+		collection.features.map((f) => JSON.stringify(f.properties)),
+		['{"a":"1","mamid":31}', '{"a":"2","mamid":1000000002}', '{"a":"3","mamid":1000000003}']
 	);
-	assert.deepEqual(stats.mamidFrom, { idMap: 1, attribute: 1, featureId: 1 });
-	// A mamid attribute never shows up twice or out of place.
-	assert.deepEqual(Object.keys(collection.features[1].properties), ["a", "mamid"]);
+	assert.deepEqual(stats.mamidFrom, { idMap: 1, featureId: 2 });
 });
 
 test("a new feature's mamid fits 32 bits, is unique, and never changes", () => {
@@ -136,22 +136,29 @@ test("a new feature's mamid fits 32 bits, is unique, and never changes", () => {
 	assert.throws(() => mamidsOf([FEATURE_ID_FLOOR + room + 1]), /32-bit mamid/);
 });
 
-test("a mamid attribute never takes a number another feature has", () => {
-	const idMap = { toMamid: new Map([[FEATURE_ID_FLOOR + 1, 31], [FEATURE_ID_FLOOR + 99, 40]]) };
-	const rows = [
-		row(5, { mamid: "17" }), // a copy of 3, listed first
-		row(1, {}),
-		row(2, { mamid: 31 }), // 1 has 31 in the id map
-		row(3, { mamid: "17" }),
-		row(4, { mamid: "40" }), // the id map keeps 40 for a feature not listed
-		row(6, { mamid: String(NEW_MAMID_START + 1) }), // the new features' range
-		row(7, { mamid: "-3" }),
-		row(8, { mamid: " " }),
-	];
-	const out = properties(rows, { idMap }).map((p) => p.mamid);
-	const made = (n) => NEW_MAMID_START + n;
-	assert.deepEqual(out, [made(5), 31, made(2), 17, made(4), made(6), made(7), made(8)]);
-	assert.equal(new Set(out).size, out.length);
+test("deleting any feature leaves every other mamid unchanged", () => {
+	const idMap = { toMamid: new Map([[FEATURE_ID_FLOOR + 1, 31], [FEATURE_ID_FLOOR + 2, 17]]) };
+	// Copies that carry the same attribute, one of them with a mapped number.
+	const rows = [row(1, {}), row(2, {}), row(3, { mamid: "17" }), row(4, { mamid: "5" }), row(5, { mamid: "5" })];
+	for (const options of [{}, { idMap }]) {
+		const all = properties(rows, options).map((p) => p.mamid);
+		assert.equal(new Set(all).size, rows.length);
+		rows.forEach((_, gone) => {
+			const others = (list) => list.filter((_, i) => i !== gone);
+			assert.deepEqual(properties(others(rows), options).map((p) => p.mamid), others(all));
+		});
+	}
+});
+
+test("a new number never meets one the id map may hold", () => {
+	const map = (mamid) => parseFeatureIdMap({ 101: { [FEATURE_ID_FLOOR + 1]: mamid } }).get(101);
+	// The highest number the map takes, beside the lowest new one.
+	const rows = [row(FEATURE_ID_FLOOR, {}), row(FEATURE_ID_FLOOR + 1, {})];
+	assert.deepEqual(properties(rows, { idMap: map(NEW_MAMID_START - 1) }).map((p) => p.mamid), [
+		NEW_MAMID_START,
+		NEW_MAMID_START - 1,
+	]);
+	assert.throws(() => map(NEW_MAMID_START), /not a whole number below/);
 });
 
 test("refuses a feature_id JavaScript cannot hold exactly", () => {

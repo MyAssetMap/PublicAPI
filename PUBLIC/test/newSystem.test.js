@@ -316,6 +316,8 @@ test("getJSONByFeatureID returns each feature exactly as the listing does", asyn
 		assert.deepEqual((await call("getJSONByFeatureID", OLD_LAYER, 1000000001)).result.features, []);
 		const hidden = await call("getJSONByFeatureID", OLD_LAYER, 1000000000001);
 		assert.deepEqual(hidden.result.features, []);
+		// A `mamid` attribute finds nothing either.
+		assert.deepEqual((await call("getJSONByFeatureID", OLD_LAYER, 17)).result.features, []);
 	});
 });
 

@@ -121,8 +121,7 @@ module.exports = class NewSystemSource {
 
 	// featureID is the `mamid` the layer listing returned for the feature. The
 	// reply is picked out of that listing, so it is the same feature with the
-	// same keys: a key may exist only on other rows, and a `mamid` may come
-	// from an attribute, so neither can be known from one row.
+	// same keys: a key may exist only on other rows, so one row cannot tell.
 	static getJSONByFeatureID(layerID, featureID, callback) {
 		let config;
 		try {

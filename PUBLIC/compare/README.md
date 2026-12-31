@@ -26,7 +26,8 @@ attribute (`checks.js`):
 - `idKey` (default `id`): every old id is still there, and no id is blank (0
   counts as blank), repeated or not a whole number;
 - `mamid`: unchanged on matched features, unique, at most 2147483647. This
-  needs the feature id map;
+  needs the feature id map. "`mamid` changed" means a moved feature is missing
+  from the map or has another number there;
 - `requiredKeys`: names the caller reads are still sent (one that is in neither
   reply is only noted);
 - `requiredKeys` and `unchangedKeys` (every old field when neither is given): a

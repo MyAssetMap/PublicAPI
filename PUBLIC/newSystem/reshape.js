@@ -135,31 +135,15 @@ function newMamid(featureId) {
 	return value;
 }
 
-// The `mamid` of each row, in row order:
-//   1. the id map from the move, when Lee supplies one;
-//   2. a `mamid` attribute, if the migration kept it on the feature, unless
-//      the id map or an older feature already has that number;
-//   3. otherwise a number made from the feature_id (newMamid).
-function resolveMamids(items, idMap) {
-	const taken = new Set(idMap ? idMap.toMamid.values() : []);
-	const resolved = new Map();
-	const byAge = items.slice().sort((a, b) => a.row.feature_id - b.row.feature_id);
-	for (const item of byAge) {
-		const featureId = item.row.feature_id;
-		if (idMap && idMap.toMamid.has(featureId)) {
-			resolved.set(item, { value: idMap.toMamid.get(featureId), source: "idMap" });
-			continue;
-		}
-		const raw = item.attributes[MAMID];
-		const kept = raw == null || String(raw).trim() === "" ? NaN : Number(raw);
-		if (isOldMamid(kept) && !taken.has(kept)) {
-			taken.add(kept);
-			resolved.set(item, { value: kept, source: "attribute" });
-			continue;
-		}
-		resolved.set(item, { value: newMamid(featureId), source: "featureId" });
+// The `mamid` of a feature: its old one from the id map, else a new one. It
+// depends on that feature alone, so adding or deleting another never changes it.
+// A `mamid` attribute is not used: it can repeat within a layer, while the id
+// map holds one number per feature.
+function resolveMamid(featureId, idMap) {
+	if (idMap && idMap.toMamid.has(featureId)) {
+		return { value: idMap.toMamid.get(featureId), source: "idMap" };
 	}
-	return items.map((item) => resolved.get(item));
+	return { value: newMamid(featureId), source: "featureId" };
 }
 
 // Sets an own property whatever the name is ("__proto__" included).
@@ -257,14 +241,13 @@ function toLegacyFeatureCollection(rows, options) {
 
 	const stats = {
 		features: cleaned.length,
-		mamidFrom: { idMap: 0, attribute: 0, featureId: 0 },
+		mamidFrom: { idMap: 0, featureId: 0 },
 		nameFromCoreColumn: 0,
 		extraKeys: options.keys ? extraKeys : [],
 		renamesDropped: renamesDropped,
 	};
 
-	const mamids = resolveMamids(cleaned, options.idMap);
-	const features = cleaned.map((item, index) => {
+	const features = cleaned.map((item) => {
 		const attributes = item.attributes;
 		const properties = {};
 		for (const key of order) {
@@ -281,7 +264,7 @@ function toLegacyFeatureCollection(rows, options) {
 			const formatted = formattedValue(value, formats.get(key));
 			setOwn(properties, key, formatted === undefined ? legacyValue(value, stringify) : formatted);
 		}
-		const mamid = mamids[index];
+		const mamid = resolveMamid(item.row.feature_id, options.idMap);
 		stats.mamidFrom[mamid.source] += 1;
 		properties[MAMID] = mamid.value;
 		return {

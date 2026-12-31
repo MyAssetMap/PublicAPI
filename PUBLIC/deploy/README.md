@@ -62,6 +62,9 @@ The caller needs: `sts:GetCallerIdentity`; `iam:CreateRole`,
 - The live function runs Node 14, which AWS has deprecated; a new build
   should move it to `nodejs22.x`. The old path's legacy modules need
   `aws-sdk` v2 bundled on any newer runtime (`--add-aws-sdk`).
+- Pass `--id-map` if the caller has stored old `mamid`s. The map must cover every
+  moved feature of each mapped layer. Run the comparison with `checks` first:
+  a missing entry shows up there as "`mamid` changed".
 - Raise the function's timeout from 6 to 30 seconds. It is set on the function
   in AWS, not in this repo (`serverless.yml` names no timeout, and its runtime
   is not the live one). Why 30: one request to the new API may take up

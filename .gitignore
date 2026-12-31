@@ -1,1 +1,13 @@
 /api/.serverless/cloudformation-template-create-stack.json
+
+# Public API new-system work: local-only files (credentials, customer data, builds)
+PUBLIC/node_modules/
+PUBLIC/compare/out/
+PUBLIC/compare/compare.local.json
+PUBLIC/compare/*.local.json
+PUBLIC/deploy/temp-lambda.env
+PUBLIC/newSystem-data/
+*.zip
+*.test-key
+.env
+.env.*

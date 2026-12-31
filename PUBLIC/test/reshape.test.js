@@ -3,12 +3,20 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { toLegacyFeatureCollection, roundCoordinates, formatCurrency } = require("../newSystem/reshape");
+const {
+	FEATURE_ID_FLOOR,
+	MAX_MAMID,
+	NEW_MAMID_START,
+	toLegacyFeatureCollection,
+	roundCoordinates,
+	formatCurrency,
+} = require("../newSystem/reshape");
 
 function row(featureId, attributes, geometry, extra) {
 	return Object.assign(
 		{
-			feature_id: featureId,
+			// Small ids count from the new API's first one.
+			feature_id: featureId < FEATURE_ID_FLOOR ? FEATURE_ID_FLOOR + featureId : featureId,
 			layer_id: 7,
 			name: null,
 			geometry: geometry || { type: "Point", coordinates: [-104.1, 39.1] },
@@ -43,7 +51,7 @@ test("strips the inlined mam_* intrinsics but keeps other keys", () => {
 	assert.deepEqual(collection.features[0].properties, {
 		lot: "5",
 		mam_custom: "kept",
-		mamid: 1,
+		mamid: 1000000001,
 	});
 });
 
@@ -53,7 +61,7 @@ test("gives every feature every key, blanks as null, in the configured order, ma
 		{ keys: ["a", "b", "c"] }
 	);
 	assert.deepEqual(Object.keys(collection.features[0].properties), ["a", "b", "c", "mamid"]);
-	assert.deepEqual(collection.features[1].properties, { a: null, b: null, c: "3", mamid: 3 });
+	assert.deepEqual(collection.features[1].properties, { a: null, b: null, c: "3", mamid: 1000000003 });
 	assert.deepEqual(stats.extraKeys, []);
 });
 
@@ -67,8 +75,8 @@ test("keeps keys outside the configured list (after it) and reports them", () =>
 
 test("without a key list, fills the union of keys in first-seen order", () => {
 	const { collection } = toLegacyFeatureCollection([row(1, { a: "1" }), row(2, { b: "2" })]);
-	assert.deepEqual(collection.features[0].properties, { a: "1", b: null, mamid: 1 });
-	assert.deepEqual(collection.features[1].properties, { a: null, b: "2", mamid: 2 });
+	assert.deepEqual(collection.features[0].properties, { a: "1", b: null, mamid: 1000000001 });
+	assert.deepEqual(collection.features[1].properties, { a: null, b: "2", mamid: 1000000002 });
 });
 
 test("turns typed values back into the legacy strings", () => {
@@ -83,7 +91,7 @@ test("turns typed values back into the legacy strings", () => {
 		s: "a",
 		e: "",
 		z: null,
-		mamid: 1,
+		mamid: 1000000001,
 	});
 });
 
@@ -106,11 +114,44 @@ test("mamid comes from the id map, then a mamid attribute, then the feature_id",
 	);
 	assert.deepEqual(
 		collection.features.map((f) => f.properties.mamid),
-		[31, 17, 1000000000003]
+		[31, 17, 1000000003]
 	);
 	assert.deepEqual(stats.mamidFrom, { idMap: 1, attribute: 1, featureId: 1 });
 	// A mamid attribute never shows up twice or out of place.
 	assert.deepEqual(Object.keys(collection.features[1].properties), ["a", "mamid"]);
+});
+
+test("a new feature's mamid fits 32 bits, is unique, and never changes", () => {
+	const mamidsOf = (ids) => properties(ids.map((id) => row(id, {}))).map((p) => p.mamid);
+	const room = MAX_MAMID - NEW_MAMID_START;
+	assert.equal(MAX_MAMID, 2 ** 31 - 1);
+	assert.deepEqual(mamidsOf([FEATURE_ID_FLOOR, FEATURE_ID_FLOOR + 1, FEATURE_ID_FLOOR + room]), [
+		NEW_MAMID_START,
+		NEW_MAMID_START + 1,
+		MAX_MAMID,
+	]);
+	// The same feature alone, or among others, answers to the same number.
+	assert.deepEqual(mamidsOf([FEATURE_ID_FLOOR + 1]), [NEW_MAMID_START + 1]);
+	// Out of room is an error, never a shortened number.
+	assert.throws(() => mamidsOf([FEATURE_ID_FLOOR + room + 1]), /32-bit mamid/);
+});
+
+test("a mamid attribute never takes a number another feature has", () => {
+	const idMap = { toMamid: new Map([[FEATURE_ID_FLOOR + 1, 31], [FEATURE_ID_FLOOR + 99, 40]]) };
+	const rows = [
+		row(5, { mamid: "17" }), // a copy of 3, listed first
+		row(1, {}),
+		row(2, { mamid: 31 }), // 1 has 31 in the id map
+		row(3, { mamid: "17" }),
+		row(4, { mamid: "40" }), // the id map keeps 40 for a feature not listed
+		row(6, { mamid: String(NEW_MAMID_START + 1) }), // the new features' range
+		row(7, { mamid: "-3" }),
+		row(8, { mamid: " " }),
+	];
+	const out = properties(rows, { idMap }).map((p) => p.mamid);
+	const made = (n) => NEW_MAMID_START + n;
+	assert.deepEqual(out, [made(5), 31, made(2), 17, made(4), made(6), made(7), made(8)]);
+	assert.equal(new Set(out).size, out.length);
 });
 
 test("refuses a feature_id JavaScript cannot hold exactly", () => {
@@ -157,8 +198,8 @@ test("treats __proto__ and constructor as ordinary attribute names", () => {
 	assert.deepEqual(
 		collection.features.map((f) => JSON.stringify(f.properties)),
 		[
-			'{"a":"1","constructor":null,"__proto__":"p","mamid":1}',
-			'{"a":"2","constructor":null,"__proto__":null,"mamid":2}',
+			'{"a":"1","constructor":null,"__proto__":"p","mamid":1000000001}',
+			'{"a":"2","constructor":null,"__proto__":null,"mamid":1000000002}',
 		]
 	);
 });
@@ -219,20 +260,20 @@ test("a renamed field is output under its old name and place, formatted, once", 
 	assert.deepEqual(
 		collection.features.map((f) => JSON.stringify(f.properties)),
 		[
-			'{"a":"1","foo_":"$1,500.00","b":"2","bar__2":"x","mamid":1}',
-			'{"a":"3","foo_":null,"b":null,"bar__2":null,"mamid":2}',
+			'{"a":"1","foo_":"$1,500.00","b":"2","bar__2":"x","mamid":1000000001}',
+			'{"a":"3","foo_":null,"b":null,"bar__2":null,"mamid":1000000002}',
 		]
 	);
 	assert.deepEqual(stats.extraKeys, []);
 	assert.deepEqual(stats.renamesDropped, []);
 	// Without a key list too.
-	assert.deepEqual(properties([row(1, { foo: "x" })], { rename: options.rename }), [{ foo_: "x", mamid: 1 }]);
+	assert.deepEqual(properties([row(1, { foo: "x" })], { rename: options.rename }), [{ foo_: "x", mamid: 1000000001 }]);
 });
 
 test("a blank old name never hides the renamed value, whichever comes first", () => {
 	const options = { keys: ["foo_"], rename: new Map([["foo_", "foo"]]) };
 	for (const attributes of [{ foo_: null, foo: "x" }, { foo: "x", foo_: null }]) {
-		assert.deepEqual(properties([row(1, attributes)], options), [{ foo_: "x", mamid: 1 }]);
+		assert.deepEqual(properties([row(1, attributes)], options), [{ foo_: "x", mamid: 1000000001 }]);
 	}
 });
 
@@ -244,8 +285,8 @@ test("when the old and new names both hold values, each keeps its own and it is 
 	assert.deepEqual(
 		collection.features.map((f) => f.properties),
 		[
-			{ foo_: "old", a: null, foo: "new", mamid: 1 },
-			{ foo_: null, a: null, foo: "only new", mamid: 2 },
+			{ foo_: "old", a: null, foo: "new", mamid: 1000000001 },
+			{ foo_: null, a: null, foo: "only new", mamid: 1000000002 },
 		]
 	);
 	assert.deepEqual(stats.renamesDropped, ["foo_"]);
@@ -255,9 +296,9 @@ test("when the old and new names both hold values, each keeps its own and it is 
 test("follows a chain of renames, and loses nothing when it does not hold", () => {
 	const options = { keys: ["foo_", "foo"], rename: new Map([["foo_", "foo"], ["foo", "foo_2"]]) };
 	assert.deepEqual(properties([row(1, { foo: "1", foo_2: "2" })], options), [
-		{ foo_: "1", foo: "2", mamid: 1 },
+		{ foo_: "1", foo: "2", mamid: 1000000001 },
 	]);
 	assert.deepEqual(properties([row(1, { foo_: "0", foo: "1", foo_2: "2" })], options), [
-		{ foo_: "0", foo: "1", foo_2: "2", mamid: 1 },
+		{ foo_: "0", foo: "1", foo_2: "2", mamid: 1000000001 },
 	]);
 });

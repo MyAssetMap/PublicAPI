@@ -62,8 +62,14 @@ The caller needs: `sts:GetCallerIdentity`; `iam:CreateRole`,
 - The live function runs Node 14, which AWS has deprecated; a new build
   should move it to `nodejs22.x`. The old path's legacy modules need
   `aws-sdk` v2 bundled on any newer runtime (`--add-aws-sdk`).
-- Raise its 6-second timeout: the new path reads up to ~420 features per
-  layer from another region.
+- Raise the function's timeout from 6 to 30 seconds. It is set on the function
+  in AWS, not in this repo (`serverless.yml` names no timeout, and its runtime
+  is not the live one). Why 30: one request to the new API may take up
+  to `NEW_API_TIMEOUT_MS` (20 s), and API Gateway stops waiting at 29 s by
+  default, so a slow layer still gets a proper error reply and more than 30
+  would not help. A layer of ~420 features is one request. The temporary
+  function read every layer at 30 s. Check that the gateway's own integration
+  timeout is not set below 29 s.
 - Set the `NEW_API_*` variables, then `PUBLIC_API_BACKEND=new`. Rolling back
   is setting it to `old`.
 - Leave `NEW_API_VERCEL_BYPASS_SECRET` and `NEW_API_VERCEL_BYPASS_SECRET_FILE`

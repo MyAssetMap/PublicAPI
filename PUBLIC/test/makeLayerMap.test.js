@@ -242,3 +242,18 @@ test("the fake move exercises prices, numbers and renames, and its map undoes th
 		assert.equal(compareLayer(reply(old), { success: true, message: "ok", data: plain }).verdict, "DIFFERS");
 	});
 });
+
+test("a retired layer stays retired, and is noted when the old reply still has features", () => {
+	withTempDir((dir) => {
+		writeJSON(path.join(dir, "ids.json"), { 101: 9001, 103: { retired: true }, 104: { retired: true } });
+		writeJSON(path.join(dir, "old", "101.json"), reply(OLD));
+		writeJSON(path.join(dir, "old", "104.json"), reply(OLD));
+		const args = ["--old", path.join(dir, "old"), "--layer-map-in", path.join(dir, "ids.json"), "--out", dir];
+		const child = run("make-layer-map.js", ...args);
+		assert.equal(child.status, 0, child.stderr);
+		const map = readJSON(path.join(dir, "layer-map.json"));
+		assert.deepEqual([map[103], map[104]], [{ retired: true }, { retired: true }]);
+		assert.match(child.stdout, /layer 104: marked retired, but its saved old reply has 3 features/);
+		assert.doesNotMatch(child.stdout, /layer 103/);
+	});
+});

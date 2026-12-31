@@ -8,6 +8,7 @@
 //
 //   --old           Saved old replies, <old layer id>.json.
 //   --layer-map-in  { "<old id>": <new id> }, or an earlier generated map.
+//                   { "<old id>": { "retired": true } } is kept as it is.
 //   --new           Replies of the new path for the same layers (also
 //                   <old layer id>.json, as run.js saves them), to find the
 //                   fields the move renamed. Without it, renames are not found.
@@ -196,6 +197,13 @@ function makeLayerMap(inMap, oldDir, newDir) {
 		const note = (text) => notes.push("layer " + oldId + ": " + text);
 		const list = (fields) => fields.map((f) => JSON.stringify(f)).join(", ");
 		const features = readFeatures(oldDir, oldId);
+		if (given.retired) {
+			if (features && features.length) {
+				note("marked retired, but its saved old reply has " + features.length + " features");
+			}
+			map[oldId] = { retired: true };
+			continue;
+		}
 		if (!features) {
 			note("no saved old reply; its entry is kept as given");
 			map[oldId] = layerEntry(given.layerId, given.keys, given.formats, given.rename);

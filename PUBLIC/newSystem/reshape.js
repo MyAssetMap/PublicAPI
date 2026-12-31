@@ -32,6 +32,14 @@ const INTRINSIC_KEYS = new Set([
 
 const MAMID = "mamid";
 
+// The caller may store `mamid` in a 32-bit column, so no reply goes above this.
+const MAX_MAMID = 2147483647;
+// New features take their `mamid` from here up. Old ones came from a serial
+// per layer, far below it, so the two ranges cannot meet.
+const NEW_MAMID_START = 1000000000;
+// The new API never issues a feature_id below this (ck_feature_identities_id_floor).
+const FEATURE_ID_FLOOR = 1000000000000;
+
 // What a layer map may declare for a field.
 const FORMAT_CURRENCY = "currency";
 const FORMAT_NUMBER = "number";
@@ -112,19 +120,46 @@ function legacyGeometry(geometry, decimals) {
 	};
 }
 
-// Which old `mamid` a row answers to:
+function isOldMamid(value) {
+	return Number.isSafeInteger(value) && value >= 0 && value < NEW_MAMID_START;
+}
+
+// The `mamid` of a feature the old system never had. It depends on the
+// feature_id alone, so it is unique and the same on every read. An id with no
+// room left is an error: a cut-off number could be another feature's.
+function newMamid(featureId) {
+	const value = NEW_MAMID_START + (featureId - FEATURE_ID_FLOOR);
+	if (value < NEW_MAMID_START || value > MAX_MAMID) {
+		throw new Error("A feature_id has no 32-bit mamid.");
+	}
+	return value;
+}
+
+// The `mamid` of each row, in row order:
 //   1. the id map from the move, when Lee supplies one;
-//   2. a `mamid` attribute, if the migration kept it on the feature;
-//   3. otherwise the new feature_id itself (stable int64).
-function resolveMamid(row, attributes, idMap) {
-	if (idMap && idMap.toMamid.has(row.feature_id)) {
-		return { value: idMap.toMamid.get(row.feature_id), source: "idMap" };
+//   2. a `mamid` attribute, if the migration kept it on the feature, unless
+//      the id map or an older feature already has that number;
+//   3. otherwise a number made from the feature_id (newMamid).
+function resolveMamids(items, idMap) {
+	const taken = new Set(idMap ? idMap.toMamid.values() : []);
+	const resolved = new Map();
+	const byAge = items.slice().sort((a, b) => a.row.feature_id - b.row.feature_id);
+	for (const item of byAge) {
+		const featureId = item.row.feature_id;
+		if (idMap && idMap.toMamid.has(featureId)) {
+			resolved.set(item, { value: idMap.toMamid.get(featureId), source: "idMap" });
+			continue;
+		}
+		const raw = item.attributes[MAMID];
+		const kept = raw == null || String(raw).trim() === "" ? NaN : Number(raw);
+		if (isOldMamid(kept) && !taken.has(kept)) {
+			taken.add(kept);
+			resolved.set(item, { value: kept, source: "attribute" });
+			continue;
+		}
+		resolved.set(item, { value: newMamid(featureId), source: "featureId" });
 	}
-	if (attributes[MAMID] != null && attributes[MAMID] !== "") {
-		const n = Number(attributes[MAMID]);
-		if (Number.isSafeInteger(n)) return { value: n, source: "attribute" };
-	}
-	return { value: row.feature_id, source: "featureId" };
+	return items.map((item) => resolved.get(item));
 }
 
 // Sets an own property whatever the name is ("__proto__" included).
@@ -228,7 +263,8 @@ function toLegacyFeatureCollection(rows, options) {
 		renamesDropped: renamesDropped,
 	};
 
-	const features = cleaned.map((item) => {
+	const mamids = resolveMamids(cleaned, options.idMap);
+	const features = cleaned.map((item, index) => {
 		const attributes = item.attributes;
 		const properties = {};
 		for (const key of order) {
@@ -245,7 +281,7 @@ function toLegacyFeatureCollection(rows, options) {
 			const formatted = formattedValue(value, formats.get(key));
 			setOwn(properties, key, formatted === undefined ? legacyValue(value, stringify) : formatted);
 		}
-		const mamid = resolveMamid(item.row, attributes, options.idMap);
+		const mamid = mamids[index];
 		stats.mamidFrom[mamid.source] += 1;
 		properties[MAMID] = mamid.value;
 		return {
@@ -267,6 +303,10 @@ module.exports = {
 	FORMAT_NUMBER,
 	INTRINSIC_KEYS,
 	MAMID,
+	MAX_MAMID,
+	NEW_MAMID_START,
+	FEATURE_ID_FLOOR,
+	isOldMamid,
 	formatCurrency,
 	toLegacyFeatureCollection,
 	legacyValue,

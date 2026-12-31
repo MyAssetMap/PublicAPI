@@ -14,7 +14,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const { FORMATS, INTRINSIC_KEYS, MAMID } = require("./reshape");
+const { FORMATS, INTRINSIC_KEYS, MAMID, NEW_MAMID_START, isOldMamid } = require("./reshape");
 
 const BACKEND_OLD = "old";
 const BACKEND_NEW = "new";
@@ -196,6 +196,9 @@ function parseRename(raw, oldLayerId, keys) {
 //   { "101": { "layerId": 9001, "keys": ["id", "lot", "price", "foo_"],
 //              "formats": { "id": "number", "price": "currency" },
 //              "rename": { "foo_": "foo" } } }
+// A layer the caller still asks for but that has no new layer is marked
+// retired, and answers with an empty list:
+//   { "103": { "retired": true } }
 function parseLayerMap(raw) {
 	if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
 		throw new ConfigError(
@@ -215,6 +218,14 @@ function parseLayerMap(raw) {
 		let rename = null;
 		if (typeof entry === "number" || typeof entry === "string") {
 			layerId = positiveInt(entry, "Layer map value for " + oldLayerId);
+		} else if (entry && typeof entry === "object" && "retired" in entry) {
+			if (entry.retired !== true || Object.keys(entry).length !== 1) {
+				throw new ConfigError(
+					"Layer map entry for " + oldLayerId + ': "retired" must be true and the only setting.'
+				);
+			}
+			map.set(oldLayerId, { retired: true });
+			continue;
 		} else if (entry && typeof entry === "object") {
 			const unknown = Object.keys(entry).find((k) => !LAYER_ENTRY_KEYS.includes(k));
 			if (unknown !== undefined) {
@@ -249,7 +260,7 @@ function parseLayerMap(raw) {
 
 // Optional feature id map, the hook for Lee's old-to-new list from the move.
 // Keyed by OLD layer id: { "101": { "<new feature_id>": <old mamid> } }.
-// Without it, the new feature_id is passed through as `mamid`.
+// A feature that is not in it gets a new `mamid` (see reshape.js).
 function parseFeatureIdMap(raw) {
 	if (raw == null) return null;
 	if (typeof raw !== "object" || Array.isArray(raw)) {
@@ -271,10 +282,12 @@ function parseFeatureIdMap(raw) {
 		const toFeatureId = new Map();
 		for (const newId of Object.keys(pairs)) {
 			const featureId = positiveInt(newId, "Feature id in the id map");
-			const mamid = Number(pairs[newId]);
-			if (!Number.isSafeInteger(mamid)) {
+			const given = pairs[newId];
+			const mamid = typeof given === "string" && given.trim() !== "" ? Number(given) : given;
+			if (!isOldMamid(mamid)) {
 				throw new ConfigError(
-					"Feature id map for layer " + oldLayerId + " has a non-integer mamid."
+					"Feature id map for layer " + oldLayerId +
+						" has a mamid that is not a whole number below " + NEW_MAMID_START + "."
 				);
 			}
 			if (toMamid.has(featureId)) {

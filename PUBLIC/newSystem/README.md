@@ -63,6 +63,18 @@ layer, unless that field is renamed too. If the API returns values under both
 the old and the new name, they are two separate fields: that rename is not
 applied, both are output, and the log counts it.
 
+A layer the caller still asks for but that was not moved is marked retired:
+
+```json
+{ "103": { "retired": true } }
+```
+
+It answers `success: true` with an empty `features` list and makes no API
+call. Mark a layer only when it is known to be retired. A layer missing from
+the map is still "Layer not found.", and a mapped layer the API refuses, cannot
+find or answers late is still an error, so a failure never looks like an empty
+layer.
+
 A wrong entry stops the new path with "The layer service is not configured.";
 the log names the layer and field.
 
@@ -74,6 +86,9 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
 ```json
 { "101": { "1000000000001": 31, "1000000000002": 32 } }
 ```
+
+Each `mamid` must be a whole number below 1,000,000,000. Old ones are serials
+that start at 1 in each layer; the numbers above are kept for new features.
 
 ## What the new path does
 
@@ -97,7 +112,12 @@ Feature id map (keyed by OLD layer id, then new `feature_id` → old `mamid`):
    - values are text again (`123456` → `"123456"`), except the layer map's
      `currency` and `number` fields;
    - `mamid` is last: the old `mamid` from the id map, else a `mamid`
-     attribute if the move kept one, else the new `feature_id` (stable int64);
+     attribute if the move kept one and no other feature has that number, else
+     `1000000000 + (feature_id - 1000000000000)`. The new API issues feature
+     ids from 1000000000000 up and never reuses or changes one, so that number
+     is stable, unique, above every old `mamid` and fits a signed 32-bit
+     column. It runs out after 1,147,483,648 feature ids across the whole new
+     system; from there the layer is an error, never a cut-off number;
    - coordinates are rounded to 9 decimals.
 5. `featureID` requests take a `mamid` the listing returned. The layer is read
    as above and that one feature is returned from it, so it has the same keys
@@ -121,7 +141,10 @@ These are accepted:
   part. The old replies already mixed both types.
 - **Empty text.** An old empty string comes back as `null`.
 - **Feature order** is by `feature_id`; it was table order.
-- **`mamid`** is the new `feature_id` unless the feature id map is supplied.
+- **`mamid`** is a new number unless the feature id map is supplied.
+
+The layer's own `id` attribute is ordinary data: it is passed through and never
+made up. A feature drawn in the new system has none until someone fills it in.
 
 ## Tests
 

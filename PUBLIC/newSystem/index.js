@@ -48,6 +48,7 @@ function resolveLayer(config, oldLayerID) {
 	if (!Number.isSafeInteger(oldId)) return null;
 	const entry = config.layerMap.get(oldId);
 	if (!entry) return null;
+	if (entry.retired) return { oldId: oldId, retired: true };
 	return {
 		oldId: oldId,
 		layerId: entry.layerId,
@@ -56,6 +57,13 @@ function resolveLayer(config, oldLayerID) {
 		rename: entry.rename,
 		idMap: config.featureIdMap ? config.featureIdMap.get(oldId) || null : null,
 	};
+}
+
+// Only a layer the map marks retired gets this. A mapped layer that cannot be
+// read is always an error, so the caller never takes a failure for "no lots".
+function retiredReply(layer) {
+	console.log("new-system layer " + layer.oldId + ": retired, empty reply");
+	return { type: "FeatureCollection", features: [] };
 }
 
 function searchOptions(config, layer) {
@@ -104,6 +112,8 @@ module.exports = class NewSystemSource {
 		const layer = resolveLayer(config, layerID);
 		if (!layer) return callback(true, "Layer not found.");
 
+		if (layer.retired) return callback(false, retiredReply(layer));
+
 		fetchAllFeatures(searchOptions(config, layer))
 			.then((rows) => callback(false, reshape(config, layer, rows)))
 			.catch((e) => fail(callback, e));
@@ -127,6 +137,8 @@ module.exports = class NewSystemSource {
 		if (!Number.isSafeInteger(requested)) {
 			return callback(true, "Feature ID (`featureID`) is invalid.");
 		}
+
+		if (layer.retired) return callback(false, retiredReply(layer));
 
 		fetchAllFeatures(searchOptions(config, layer))
 			.then((rows) => {

@@ -148,7 +148,7 @@ test("getJSONByLayerID returns the legacy layout", async () => {
 		assert.deepEqual(result.features[0], {
 			type: "Feature",
 			geometry: { type: "Point", coordinates: [-100.123456789, 40.567891234] },
-			properties: { lot: "1", price: "1000", note: null, mamid: 1000000000001 },
+			properties: { lot: "1", price: "1000", note: null, mamid: 1000000001 },
 		});
 	});
 });
@@ -161,6 +161,58 @@ test("getJSONByLayerID refuses a layer outside the map without calling the API",
 		assert.equal(result, "Layer not found.");
 		assert.equal(server.stats.requests, 0);
 	});
+});
+
+test("a retired layer answers an empty list without calling the API", async () => {
+	await withServer({}, async (url, server) => {
+		setEnv(url, { NEW_API_LAYER_MAP: JSON.stringify({ [OLD_LAYER]: NEW_LAYER, 103: { retired: true } }) });
+		const empty = { error: false, result: { type: "FeatureCollection", features: [] } };
+		assert.deepEqual(await call("getJSONByLayerID", 103), empty);
+		assert.deepEqual(await call("getJSONByFeatureID", 103, 1), empty);
+		assert.equal(server.stats.requests, 0);
+	});
+});
+
+test("a mapped layer the API refuses or cannot find is an error, never an empty list", async (t) => {
+	for (const status of [401, 403, 404, 500, 503, 504]) {
+		const server = http.createServer((req, res) => {
+			res.writeHead(status, { "Content-Type": "application/json", "Retry-After": "1" });
+			res.end("{}");
+		});
+		const url = await listen(server, 0);
+		try {
+			setEnv(url, { NEW_API_LAYER_MAP: JSON.stringify({ [OLD_LAYER]: NEW_LAYER, 103: { retired: true } }) });
+			await captureConsole(t, async () => {
+				assert.deepEqual(await call("getJSONByLayerID", OLD_LAYER), {
+					error: true,
+					result: "API Error: the layer service did not answer.",
+				});
+			});
+		} finally {
+			await new Promise((r) => server.close(r));
+		}
+	}
+});
+
+test("a page that fails midway fails the layer: no part of it is returned", async (t) => {
+	let requests = 0;
+	const server = http.createServer((req, res) => {
+		requests += 1;
+		res.writeHead(requests === 1 ? 200 : 500, { "Content-Type": "application/json" });
+		res.end(JSON.stringify(requests === 1 ? { rows: ROWS.slice(0, 2) } : {}));
+	});
+	const url = await listen(server, 0);
+	try {
+		setEnv(url, { NEW_API_PAGE_SIZE: "2" });
+		await captureConsole(t, async () => {
+			const { error, result } = await call("getJSONByLayerID", OLD_LAYER);
+			assert.equal(error, true);
+			assert.equal(typeof result, "string");
+		});
+		assert.equal(requests, 2);
+	} finally {
+		await new Promise((r) => server.close(r));
+	}
 });
 
 test("an API failure becomes a generic message with no key or URL in it", async () => {
@@ -232,11 +284,11 @@ test("getJSONByFeatureID maps the old mamid through the id map", async () => {
 	});
 });
 
-test("getJSONByFeatureID passes the new feature_id through without an id map", async () => {
+test("getJSONByFeatureID finds a new feature by the mamid the listing gives it", async () => {
 	await withServer({}, async (url) => {
 		setEnv(url);
-		const { result } = await call("getJSONByFeatureID", OLD_LAYER, 1000000000005);
-		assert.equal(result.features[0].properties.mamid, 1000000000005);
+		const { result } = await call("getJSONByFeatureID", OLD_LAYER, 1000000005);
+		assert.equal(result.features[0].properties.mamid, 1000000005);
 	});
 });
 
@@ -259,7 +311,9 @@ test("getJSONByFeatureID returns each feature exactly as the listing does", asyn
 				assert.deepEqual(result.features, [f]);
 			}
 		}
-		// 1000000000001 is listed as 31, so its new id is not a mamid.
+		// 1000000000001 is listed as 31, so neither its new id nor the mamid
+		// made from it is one.
+		assert.deepEqual((await call("getJSONByFeatureID", OLD_LAYER, 1000000001)).result.features, []);
 		const hidden = await call("getJSONByFeatureID", OLD_LAYER, 1000000000001);
 		assert.deepEqual(hidden.result.features, []);
 	});
@@ -285,8 +339,8 @@ test("formats and renames reach the listing, the single feature and the JSON tex
 		assert.deepEqual(
 			listed.map((f) => JSON.stringify(f.properties)),
 			[
-				'{"foo_":"a","price":"$1,234.50","frontage":60,"mamid":1000000000001}',
-				'{"foo_":null,"price":"TBD","frontage":60.25,"mamid":1000000000002}',
+				'{"foo_":"a","price":"$1,234.50","frontage":60,"mamid":1000000001}',
+				'{"foo_":null,"price":"TBD","frontage":60.25,"mamid":1000000002}',
 			]
 		);
 		for (const f of listed) {

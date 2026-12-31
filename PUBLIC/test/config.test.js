@@ -227,3 +227,24 @@ test("refuses a wrong format or rename, naming the layer and field but not the v
 		);
 	}
 });
+
+test("a retired layer has no other setting", () => {
+	assert.deepEqual(readEntry({ retired: true }), { retired: true });
+	for (const entry of [{ retired: false }, { retired: "yes" }, { retired: true, layerId: 2 }]) {
+		assert.throws(() => readEntry(entry), /entry for 1: "retired" must be true and the only setting/);
+	}
+});
+
+test("refuses an id map mamid outside the old features' range", () => {
+	const read = (mamid) =>
+		readNewConfig(env({ NEW_API_FEATURE_ID_MAP: JSON.stringify({ 101: { 1000000000001: mamid } }) }));
+	for (const mamid of [1000000000, 2147483648, -1, 1.5, "x", "", null, true]) {
+		assert.throws(
+			() => read(mamid),
+			(e) => e instanceof ConfigError && /layer 101 has a mamid that is not a whole number below/.test(e.message),
+			JSON.stringify(mamid)
+		);
+	}
+	assert.equal(read("31").featureIdMap.get(101).toMamid.get(1000000000001), 31);
+	assert.equal(read(999999999).featureIdMap.get(101).toMamid.get(1000000000001), 999999999);
+});

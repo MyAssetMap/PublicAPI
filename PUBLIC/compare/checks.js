@@ -10,7 +10,7 @@
 //   requiredKeys   Attribute names the caller reads.
 //   unchangedKeys  Attributes whose text must not change (dates, statuses).
 //
-// Results hold names, counts and a few ids, never another value.
+// Results hold names, counts and a few ids or `mamid`s, never another value.
 
 const { MAMID, MAX_MAMID } = require("../newSystem/reshape");
 
@@ -33,7 +33,7 @@ function list(reply) {
 		: null;
 }
 
-// True when any ring of a polygon has a coordinate: `[[]]` is as empty as `[]`.
+// True when any ring of a polygon is not empty: `[[]]` is as empty as `[]`.
 function drawn(rings) {
 	return Array.isArray(rings) && rings.some((ring) => Array.isArray(ring) && ring.length > 0);
 }

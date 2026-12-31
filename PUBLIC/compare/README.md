@@ -5,16 +5,18 @@ the replies and writes a report. Nothing secret is in its config: sources
 name the environment variables that hold keys, and keys are passed to child
 processes, never printed. Replies hold customer data (homeowner names and
 emails), so everything goes under `compare/out/` (untracked) or a directory
-you choose; the report redacts values of keys matching `redact`.
+you choose; the report's value examples are redacted for keys matching
+`redact`.
 
 What it compares, per layer:
 
 - the wrapper: `success`, `message`, `data.type`, top-level and `data` keys;
-- feature counts, geometry types, and feature-level keys and values (`id` must
-  be absent);
-- features matched on the first of `matchKeys` that is unique on both sides
-  (default `id`, then `mamid`; add a customer key such as a lot code), then per feature: keys only on one side,
-  key order, value and type differences (with redacted examples), `mamid`;
+- feature counts, geometry types, and feature-level keys and values (a
+  feature-level `id` on one side only is a difference);
+- features matched on the first of `matchKeys` that is filled in and unique on
+  both sides and shared by at least one feature (default `id`, then `mamid`; add
+  a customer key such as a lot code), else by position; then per feature: keys
+  only on one side, key order, value and type differences (with redacted examples), `mamid`;
 - geometry type, shape, and the largest coordinate difference
   (tolerance 1e-9 by default);
 - feature order.
@@ -36,13 +38,13 @@ attribute (`checks.js`):
   (`newSystem/README.md` says how to make and count the map);
 - `requiredKeys`: names the caller reads are still sent (one that is in neither
   reply is only noted);
-- `requiredKeys` and `unchangedKeys` (every old field when neither is given): a
-  field that was never null is still never null. Empty text that became `null`
-  fails here;
+- `requiredKeys` and `unchangedKeys` (every old field but `mamid` when neither
+  is given): a field that was never null is still never null. Empty text that
+  became `null` fails here;
 - shapes: none newly null, in several parts or of another type. A `Polygon`
   that became a one-part `MultiPolygon` passes;
-- `unchangedKeys`: the text of dates and statuses is the same; blank text and
-  `null` count as equal.
+- `unchangedKeys`: the text of these fields (dates, statuses) is the same on
+  matched features; blank text and `null` count as equal.
 
 Layers in `retired` are asked of the new source only, and must answer success
 with an empty list. The field names a customer's caller reads belong in the
@@ -74,7 +76,7 @@ compare/make-offline-bundle.sh /tmp/pub/deployed.zip /tmp/pub/bundle
 # 3. Fake new-API data from saved old replies (/tmp/pub/old/<layer>.json),
 #    simulating the move: new int64 ids, mamid dropped, nulls left out,
 #    numbers and "$1,234.00" prices typed, field names normalized, mam_*
-#    intrinsics. Its layer map carries the formats and renames that undo this.
+#    intrinsics. Its layer map carries the formats and renames for this.
 node compare/make-fake-data.js --old /tmp/pub/old --out /tmp/pub/fake
 
 # 4. Start the fake (prints its URL) and run the comparison
@@ -132,5 +134,6 @@ bundle and function (`deploy/README.md`), then compare with
 `FeatureSearchResponse` and `Feature` schemas in myassetmap-api) and the key
 header MAM-2084 PR 2 plans (`Authorization: Bearer`). It implements the
 request subset this Lambda sends (sort by `feature_id`, `limit`, `offset`,
-`feature_id` `equals` / `greaterThan` / `in`) and fails closed with
-`400 invalid_filter` on anything else, as the real route does.
+`feature_id` `equals` / `greaterThan` / `in`) and answers
+`400 invalid_filter` to any other filter or sort, and to a `limit` or `offset`
+out of range.

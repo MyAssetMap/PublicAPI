@@ -1,16 +1,17 @@
 # New-system path for `POST /layer/geojson/get`
 
-The public API keeps its URL, its key check and its reply. Behind a switch,
-it can read layers from the new MyAssetMap API instead of the legacy
-database and tile server, and reshape the answer into the legacy GeoJSON.
+The public API keeps its URL, its key check and its reply's layout (the known
+differences are below). Behind a switch, it can read layers from the new
+MyAssetMap API instead of the legacy database and tile server, and reshape the
+answer into the legacy GeoJSON.
 
-The default is the **old** path. Deploying this code changes nothing until
+The default is the **old** path: layers come from the old system until
 `PUBLIC_API_BACKEND=new` is set.
 
 ## Switch and settings
 
 All settings are environment variables (or files the bundle carries). None
-is in the repo, and none is ever logged.
+is in the repo, and keys and secrets are never logged.
 
 | Variable | Needed | Meaning |
 |---|---|---|
@@ -52,7 +53,8 @@ An entry is a new layer id, or an object with `layerId` and any of:
     as `TBD` is unchanged. A number with more than two decimals is not rounded;
     it stays plain (`1.005`).
   - `number`: stays a JSON number, for old integer, bigint and double columns.
-    Number text (`"60"`) becomes one too.
+    Plain number text (`"60"`) becomes one too, unless JavaScript can't hold the
+    number.
 - `rename`: old field name → new attribute name, for names the move changed
   (`foo_` → `foo`, `foo__2` → `foo_2`). The value is output under the old name, in
   the old place, and not under the new one.
@@ -75,8 +77,8 @@ the map is still "Layer not found.", and a mapped layer the API refuses, cannot
 find or answers late is still an error, so a failure never looks like an empty
 layer.
 
-A wrong entry stops the new path with "The layer service is not configured.";
-the log names the layer and field.
+An invalid entry stops the new path with "The layer service is not configured.";
+the log says what is wrong, with the layer and field where there is one.
 
 `compare/make-layer-map.js` generates this file from saved replies (see
 `compare/README.md`). It holds a customer's field names, so never commit it.
@@ -93,33 +95,34 @@ that start at 1 in each layer; the numbers above are kept for new features.
 The map is required before switching a caller that has stored old `mamid`s. It
 must cover every moved feature of each mapped layer: one that is not in it is
 taken for a new feature and gets a new number. That is not an error; the log
-only counts it. The comparison fails when an old `mamid` is absent from the new
-reply, but it can't tell that an entry points at the wrong feature. So generate
-the map from the move's own record of new feature to old number, never by hand
+only counts it. The comparison's `checks` fail when an old `mamid` is absent
+from the new reply, but they can't tell that an entry points at the wrong
+feature. So generate the map from the move's own record of new feature to old number, never by hand
 or by matching attributes, and compare each layer's entry count with its moved
 feature count.
 
 ## What the new path does
 
-1. Checks the caller's key exactly as before (`tools/config.js`).
+1. Checks the caller's key against `tools/config.js`.
 2. Looks the old layer id up in the layer map. An unmapped layer is
    "Layer not found." and no API call is made, so a key can reach only the
    mapped layers.
 3. Reads the whole layer with the walk agreed for this Lambda (MAM-2084
    design rev 3.2): `POST /api/orgs/{org}/layers/{layer}/features/search`
-   with `sort: feature_id asc`, `limit: 1000`, and from the second page a
-   `feature_id greaterThan <last id>` filter, stopping at a short page. One
-   retry on `503 search_busy`.
+   with `sort: feature_id asc`, `limit` set to `NEW_API_PAGE_SIZE` (1000 by
+   default), and from the second page a `feature_id greaterThan <last id>`
+   filter, stopping at a short page. Each request is retried once on a 503.
 4. Reshapes the rows (`reshape.js`):
    - `{ success, message, data: { type: "FeatureCollection", features } }`,
-     unchanged wrapper and messages;
+     unchanged wrapper and success message;
    - each feature is `{ type, geometry, properties }`, with no feature-level `id`;
    - the search's `mam_*` intrinsics are removed;
    - every feature carries every key (the layer map's key list, then any
      other key seen), blanks as `null`;
-   - renamed fields go back to their old names;
-   - values are text again (`123456` → `"123456"`), except the layer map's
-     `currency` and `number` fields;
+   - fields in the layer map's `rename` go back to their old names;
+   - values are text again (`123456` → `"123456"`) unless
+     `NEW_API_STRINGIFY_VALUES` is false; the layer map's `currency` and
+     `number` fields follow their format;
    - `mamid` is last: the old `mamid` from the id map, else
      `1000000000 + (feature_id - 1000000000000)`. The new API issues feature
      ids from 1000000000000 up and never reuses or changes one, so that number
@@ -128,7 +131,7 @@ feature count.
      system; from there the layer is an error, never a cut-off number. A `mamid`
      attribute on the feature is never used or output: it can repeat within a
      layer, while the id map gives each feature its own number;
-   - coordinates are rounded to 9 decimals.
+   - coordinates are rounded to `NEW_API_COORD_DECIMALS` (9 by default).
 5. `featureID` requests take a `mamid` the listing returned. The layer is read
    as above and that one feature is returned from it, so it has the same keys
    and values as in the listing.
@@ -136,17 +139,16 @@ feature count.
    new path (no calls in the last 90 days).
 
 The new path loads none of the legacy database, S3, Cognito or Stripe
-modules. Errors reach the caller as fixed messages; the log gets the HTTP
-status and error code only, never a key, URL or reply body. Redirects are
-not followed, so the key and the Vercel secret never reach another host.
+modules. Errors reach the caller as fixed messages. When the new API fails,
+the log gets the HTTP status and error code only, never a key, URL or reply
+body. Redirects are not followed, so the key and the Vercel secret never reach another host.
 
 ## Known differences from the old reply
 
 These are accepted:
 
-- **Whole-dollar prices.** Old text `$1,234` comes back as `$1,234.00`: the new
-  API has the number 1234 for both. Likewise a plain `1234` in a
-  `currency` field.
+- **Whole-dollar prices.** In a `currency` field, old text `$1,234` comes back as
+  `$1,234.00`: the new API has the number 1234 for both. So does a plain `1234`.
 - **Polygons.** An old `Polygon` feature comes back as a `MultiPolygon` with one
   part. The old replies already mixed both types.
 - **Empty text.** An old empty string comes back as `null`.

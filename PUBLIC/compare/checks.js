@@ -93,8 +93,9 @@ function checkMamids(add, pairs, oldList, newList) {
 		"`mamid` changed",
 		pairs.filter(([, a, b]) => mamid(a) !== mamid(b)).map(([id]) => id)
 	);
-	// Needs no `id`, so a feature with a blank one counts too: this is what shows
-	// that the feature id map covers every feature the old reply has.
+	// Needs no `id`, so a feature with a blank one counts too. It finds an old
+	// number that is gone, usually a gap in the feature id map. It can't tell that
+	// a map entry points at the wrong feature.
 	const inNew = new Set(values);
 	add("old `mamid` not in the new reply", [...new Set(oldList.map(mamid))].filter((v) => !inNew.has(v)));
 }

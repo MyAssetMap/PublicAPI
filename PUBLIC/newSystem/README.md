@@ -93,7 +93,7 @@ that start at 1 in each layer; the numbers above are kept for new features.
 The map is required before switching a caller that has stored old `mamid`s. It
 must cover every moved feature of each mapped layer: one that is not in it is
 taken for a new feature and gets a new number. That is not an error; the log
-only counts it. The comparison shows it as "`mamid` changed"
+only counts it. The comparison fails it as "old `mamid` not in the new reply"
 (`compare/README.md`).
 
 ## What the new path does

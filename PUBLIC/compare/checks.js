@@ -81,7 +81,7 @@ function checkIds(add, oldList, newList, idKey) {
 	add(field + " not a whole number", odd(newIds), odd(oldIds).length);
 }
 
-function checkMamids(add, pairs, newList) {
+function checkMamids(add, pairs, oldList, newList) {
 	const mamid = (f) => (f.properties || {})[MAMID];
 	const values = newList.map(mamid);
 	add(
@@ -93,6 +93,10 @@ function checkMamids(add, pairs, newList) {
 		"`mamid` changed",
 		pairs.filter(([, a, b]) => mamid(a) !== mamid(b)).map(([id]) => id)
 	);
+	// Needs no `id`, so a feature with a blank one counts too: this is what shows
+	// that the feature id map covers every feature the old reply has.
+	const inNew = new Set(values);
+	add("old `mamid` not in the new reply", [...new Set(oldList.map(mamid))].filter((v) => !inNew.has(v)));
 }
 
 function checkKeys(add, note, oldList, newList, keys) {
@@ -159,7 +163,7 @@ function checkLayer(oldReply, newReply, options) {
 	const pairs = [...oldById].filter(([id]) => newById.has(id)).map(([id, f]) => [id, f, newById.get(id)]);
 
 	checkIds(add, oldList, newList, idKey);
-	checkMamids(add, pairs, newList);
+	checkMamids(add, pairs, oldList, newList);
 	checkKeys(add, (text) => notes.push(text), oldList, newList, new Set([idKey, ...required, ...unchanged]));
 	const named = [...required, ...unchanged];
 	const everyOldKey = oldList.flatMap((f) => Object.keys(f.properties || {}));

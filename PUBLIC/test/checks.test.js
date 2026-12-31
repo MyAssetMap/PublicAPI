@@ -51,7 +51,10 @@ test("the accepted differences pass: order, one-part shapes, blank text, number 
 });
 
 test("an id that is lost, blank, repeated or not a whole number fails", () => {
-	assert.deepEqual(failures(OLD, [feature("1")]), ["`id` in the old reply only: 1"]);
+	assert.deepEqual(failures(OLD, [feature("1")]), [
+		"`id` in the old reply only: 1",
+		"old `mamid` not in the new reply: 1",
+	]);
 	for (const id of [null, "", " ", "0", 0]) {
 		assert.deepEqual(failures(OLD, [...OLD, feature(id)]), [
 			"`id` blank: 1",
@@ -66,7 +69,10 @@ test("an id that is lost, blank, repeated or not a whole number fails", () => {
 });
 
 test("a mamid that changed, repeats or needs more than 32 bits fails", () => {
-	assert.deepEqual(failures(OLD, [feature("1"), feature("2", { mamid: 7 })]), ["`mamid` changed: 1"]);
+	assert.deepEqual(failures(OLD, [feature("1"), feature("2", { mamid: 7 })]), [
+		"`mamid` changed: 1",
+		"old `mamid` not in the new reply: 1",
+	]);
 	assert.deepEqual(failures(OLD, [...OLD, feature("3", { mamid: 2 })]), ["`mamid` used more than once: 1"]);
 	for (const mamid of [2147483648, 1000000000003, "3", null, 1.5]) {
 		assert.deepEqual(failures(OLD, [...OLD, feature("3", { mamid })]), [
@@ -74,6 +80,23 @@ test("a mamid that changed, repeats or needs more than 32 bits fails", () => {
 		]);
 	}
 	assert.deepEqual(failures(OLD, [...OLD, feature("3", { mamid: 2147483647 })]), []);
+});
+
+test("an old mamid that is gone fails, whatever the feature's id", () => {
+	const gone = "old `mamid` not in the new reply";
+	// The features 31 to 34 have no id in the old system, so no pair shows them.
+	const oldList = [...OLD, ...[31, 32, 33, 34].map((mamid) => feature("", { mamid }))];
+	const moved = (numbers) => [...OLD, ...numbers.map((mamid, i) => feature(String(42 + i), { mamid }))];
+	// One is not in the id map, so it has a new number. Its id is filled in now,
+	// and nothing else fails.
+	const gap = checkLayer(reply(oldList), reply(moved([31, 32, 33, 1000000042])), OPTIONS);
+	assert.deepEqual(gap.failed, [{ name: gone, count: 1, old: undefined, ids: [34] }]);
+	// Up to three numbers are named.
+	const none = checkLayer(reply(oldList), reply(moved([1000000039, 1000000040, 1000000041, 1000000042])), OPTIONS);
+	assert.deepEqual(none.failed, [{ name: gone, count: 4, old: undefined, ids: [31, 32, 33] }]);
+	// A full map passes, and so does a feature drawn since, with a new number.
+	assert.deepEqual(failures(oldList, moved([31, 32, 33, 34])), []);
+	assert.deepEqual(failures(oldList, moved([31, 32, 33, 34, 1000000099])), []);
 });
 
 test("a name the caller reads must stay; one that was never there is only noted", () => {

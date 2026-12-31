@@ -33,15 +33,20 @@ function list(reply) {
 		: null;
 }
 
+// True when any ring of a polygon has a coordinate: `[[]]` is as empty as `[]`.
+function drawn(rings) {
+	return Array.isArray(rings) && rings.some((ring) => Array.isArray(ring) && ring.length > 0);
+}
+
 function shapeOf(geometry) {
 	if (!geometry) return "null";
 	if (geometry.type === "GeometryCollection") return geometry.type;
 	const parts = geometry.coordinates;
 	if (!Array.isArray(parts) || parts.length === 0) return "null";
-	if (geometry.type === "Polygon") return "polygon";
+	if (geometry.type === "Polygon") return drawn(parts) ? "polygon" : "null";
 	if (geometry.type !== "MultiPolygon") return geometry.type;
-	if (parts.length > 1) return "multi-part";
-	return Array.isArray(parts[0]) && parts[0].length ? "polygon" : "null";
+	if (!parts.some(drawn)) return "null";
+	return parts.length > 1 ? "multi-part" : "polygon";
 }
 
 function repeats(values) {

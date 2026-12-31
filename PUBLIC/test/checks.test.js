@@ -99,10 +99,22 @@ test("a field that was never null must stay so, empty text included", () => {
 });
 
 test("new null, empty and multi-part shapes fail; those of the old reply do not", () => {
-	for (const geometry of [null, { type: "MultiPolygon", coordinates: [] }, { type: "MultiPolygon", coordinates: [[]] }]) {
+	const empty = [
+		null,
+		{ type: "Polygon", coordinates: [] },
+		{ type: "Polygon", coordinates: [[]] },
+		{ type: "MultiPolygon", coordinates: [] },
+		{ type: "MultiPolygon", coordinates: [[]] },
+		{ type: "MultiPolygon", coordinates: [[[]]] },
+		{ type: "MultiPolygon", coordinates: [[[]], [[]]] },
+	];
+	for (const geometry of empty) {
 		assert.equal(shapeOf(geometry), "null");
 		assert.deepEqual(failures(OLD, [feature("1"), feature("2", {}, geometry)]), ["shape newly null or empty: 1"]);
 	}
+	assert.equal(shapeOf(POLYGON), "polygon");
+	assert.equal(shapeOf(ONE_PART), "polygon");
+	assert.equal(shapeOf(TWO_PARTS), "multi-part");
 	assert.deepEqual(failures(OLD, [feature("1"), feature("2", {}, TWO_PARTS)]), ["shape newly in several parts: 1"]);
 	assert.deepEqual(failures(OLD, [...OLD, feature("3", {}, TWO_PARTS)]), ["shape newly in several parts: 1"]);
 	const point = { type: "Point", coordinates: [1, 2] };

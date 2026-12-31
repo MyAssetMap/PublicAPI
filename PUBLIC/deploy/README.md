@@ -62,18 +62,24 @@ The caller needs: `sts:GetCallerIdentity`; `iam:CreateRole`,
 - The live function runs Node 14, which AWS has deprecated; a new build
   should move it to `nodejs22.x`. The old path's legacy modules need
   `aws-sdk` v2 bundled on any newer runtime (`--add-aws-sdk`).
-- Pass `--id-map` if the caller has stored old `mamid`s. The map must cover every
-  moved feature of each mapped layer. Run the comparison with `checks` first, on
-  old and new replies from the same data: a missing entry fails as "old `mamid`
-  not in the new reply".
+- Pass `--id-map` if the caller has stored old `mamid`s. Generate the map from
+  the move's own record of new feature to old number, never by hand or by
+  matching attributes, and check that each mapped layer has as many entries as
+  it has moved features. Then run the comparison with `checks`, on old and new
+  replies from the same data. "Old `mamid` not in the new reply" fails when an
+  old number is absent from the new reply. It can't tell that an entry points at
+  the wrong feature.
 - Raise the function's timeout from 6 to 30 seconds. It is set on the function
   in AWS, not in this repo (`serverless.yml` names no timeout, and its runtime
-  is not the live one). Why 30: one request to the new API may take up
-  to `NEW_API_TIMEOUT_MS` (20 s), and API Gateway stops waiting at 29 s by
-  default, so a slow layer still gets a proper error reply and more than 30
-  would not help. A layer of ~420 features is one request. The temporary
-  function read every layer at 30 s. Check that the gateway's own integration
-  timeout is not set below 29 s.
+  is not the live one). Why 30: API Gateway stops waiting at 29 s by default,
+  so more would not help. The temporary function read every layer at 30 s. Check
+  that the gateway's own integration timeout is not set below 29 s.
+- No setting limits a whole layer read. `NEW_API_TIMEOUT_MS` (20 s) ends one
+  request that receives nothing for that long, and the caller then gets this
+  function's error reply. A layer of fewer than 1,000 features is one request.
+  Several pages, a retry after a 503 or a reply that trickles in can pass 29 s,
+  and then the caller gets the gateway's error instead. Either way it is an
+  error, never an empty layer.
 - Set the `NEW_API_*` variables, then `PUBLIC_API_BACKEND=new`. Rolling back
   is setting it to `old`.
 - Leave `NEW_API_VERCEL_BYPASS_SECRET` and `NEW_API_VERCEL_BYPASS_SECRET_FILE`

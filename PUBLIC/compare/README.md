@@ -28,10 +28,12 @@ attribute (`checks.js`):
 - `mamid`: unchanged on matched features, unique, at most 2147483647. This
   needs the feature id map;
 - every `mamid` of the old reply is in the new one, whatever the feature's `id`.
-  "old `mamid` not in the new reply" is the sign that a moved feature is missing
-  from the id map. "`mamid` changed" alone is not: it can't see a feature whose
-  `id` is blank or changed. A feature deleted between the two reads fails here
-  too, so both sides must come from the same data;
+  "old `mamid` not in the new reply" usually means a moved feature is missing
+  from the id map. "`mamid` changed" can't show that for a feature whose `id` is
+  blank or changed. A feature deleted between the two reads fails here too, so
+  both sides must come from the same data. A pass does not prove the map right:
+  it can't tell that an entry points at the wrong feature
+  (`newSystem/README.md` says how to make and count the map);
 - `requiredKeys`: names the caller reads are still sent (one that is in neither
   reply is only noted);
 - `requiredKeys` and `unchangedKeys` (every old field when neither is given): a

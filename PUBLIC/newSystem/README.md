@@ -22,7 +22,7 @@ is in the repo, and none is ever logged.
 | `NEW_API_LAYER_MAP` or `NEW_API_LAYER_MAP_FILE` | new | Old layer id → new layer id, optionally with the old reply's property keys in order, field formats and renames (below). A file path is relative to the bundle root. |
 | `NEW_API_FEATURE_ID_MAP` or `NEW_API_FEATURE_ID_MAP_FILE` | no | Old-to-new feature id list from the move (below). |
 | `NEW_API_PAGE_SIZE` | no | Search page size, 1-1000 (default 1000). |
-| `NEW_API_TIMEOUT_MS` | no | Per-request timeout (default 20000). The Lambda's own timeout must be larger. |
+| `NEW_API_TIMEOUT_MS` | no | Ends one request that receives nothing for this long (default 20000). It does not limit a whole layer read (`deploy/README.md`). The Lambda's own timeout must be larger. |
 | `NEW_API_COORD_DECIMALS` | no | Coordinate decimals (default 9, as the legacy tile server sent). |
 | `NEW_API_STRINGIFY_VALUES` | no | Turn typed values back into text (default true; most legacy columns were text). A field with a format in the layer map follows that format either way. |
 
@@ -93,8 +93,11 @@ that start at 1 in each layer; the numbers above are kept for new features.
 The map is required before switching a caller that has stored old `mamid`s. It
 must cover every moved feature of each mapped layer: one that is not in it is
 taken for a new feature and gets a new number. That is not an error; the log
-only counts it. The comparison fails it as "old `mamid` not in the new reply"
-(`compare/README.md`).
+only counts it. The comparison fails when an old `mamid` is absent from the new
+reply, but it can't tell that an entry points at the wrong feature. So generate
+the map from the move's own record of new feature to old number, never by hand
+or by matching attributes, and compare each layer's entry count with its moved
+feature count.
 
 ## What the new path does
 
